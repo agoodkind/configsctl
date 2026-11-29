@@ -214,15 +214,11 @@ func TestNativeLintCanonicalTemporaryDirectory(t *testing.T) {
 	}
 }
 
-func TestFmtFormatsRecursivelyWithoutVault(t *testing.T) {
+func TestFmtFormatsRecursivelyWithoutSecretManifest(t *testing.T) {
 	tree := newConfigsTree(t)
 	path := filepath.Join(tree.workspaces, "nested", "main.tf")
 	writeFixtureFile(t, path, "variable \"example\" {\n type=string\n}\n")
-	writeFixtureFile(
-		t,
-		filepath.Join(tree.root, "ansible/inventory/group_vars/all/vault.yml"),
-		"invalid",
-	)
+	writeFixtureFile(t, filepath.Join(tree.root, "secrets.json"), "invalid")
 	requireSuccess(t, runConfigsctl(t, tree, "fmt"))
 	first, err := os.ReadFile(path)
 	if err != nil {

@@ -215,6 +215,7 @@ func TestTofuProviderMirrorPreservesNativeConfigurationWhenAbsent(t *testing.T) 
 					"HOME=" + tree.home,
 					"TF_CLI_CONFIG_FILE=" + configuration,
 				}
+				command.Env = append(command.Env, secretFixtureEnvironment(tree)...)
 				output, err := command.CombinedOutput()
 				if configured {
 					if err != nil || strings.Contains(

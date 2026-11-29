@@ -102,6 +102,7 @@ func startSignalRun(
 		},
 		extraEnv...,
 	)
+	command.Env = append(command.Env, secretFixtureEnvironment(tree)...)
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	run := signalRun{
 		command: command,

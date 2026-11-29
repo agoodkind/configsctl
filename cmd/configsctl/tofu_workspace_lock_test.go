@@ -251,6 +251,10 @@ func independentUnlockedTree(t *testing.T) configsTree {
 
 func runMutationInput(t *testing.T, tree configsTree, input string, args ...string) commandResult {
 	t.Helper()
+	if len(args) != 0 && args[0] == "set-secrets" {
+		registerFixtureSecretKeys(t, tree, input)
+	}
+
 	if len(args) != 0 && args[0] == "tofu" {
 		publishConfigsTree(t, tree)
 	}
@@ -264,6 +268,7 @@ func runMutationInput(t *testing.T, tree configsTree, input string, args ...stri
 	command := exec.CommandContext(t.Context(), configsctlBinary, args...)
 	command.Dir = tree.root
 	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + tree.home, "TMPDIR=" + tempDir}
+	command.Env = append(command.Env, secretFixtureEnvironment(tree)...)
 	command.Stdin = strings.NewReader(input)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
@@ -513,6 +518,7 @@ func TestIndependentApplyCancelsDuringConfirmation(t *testing.T) {
 		"HOME=" + tree.home,
 		"TMPDIR=" + filepath.Join(tree.root, "tmp"),
 	}
+	command.Env = append(command.Env, secretFixtureEnvironment(tree)...)
 	input, err := command.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

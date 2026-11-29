@@ -1,4 +1,4 @@
-package main
+package main_test
 
 import (
 	"fmt"
@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"testing"
 
+	"goodkind.io/configsctl/internal/configscli"
 	"goodkind.io/configsctl/internal/version"
 )
 
@@ -28,9 +29,7 @@ func setVersionStamp(t *testing.T, commit string, dirty string) {
 	version.Dirty = dirty
 }
 
-// runVersionCommand dispatches `configsctl version` through run and returns
-// what it wrote to stdout. It runs from an empty directory, so run finds no
-// vault and installs no redaction.
+// runVersionCommand dispatches configsctl version and captures its stdout.
 func runVersionCommand(t *testing.T) string {
 	t.Helper()
 	t.Chdir(t.TempDir())
@@ -41,7 +40,7 @@ func runVersionCommand(t *testing.T) string {
 
 	originalStdout := os.Stdout
 	os.Stdout = writer
-	runErr := run([]string{"version"})
+	runErr := configscli.Run([]string{"configsctl", "version"})
 	os.Stdout = originalStdout
 	if closeErr := writer.Close(); closeErr != nil {
 		t.Fatalf("close stdout pipe: %v", closeErr)
@@ -53,7 +52,7 @@ func runVersionCommand(t *testing.T) string {
 	}
 
 	if runErr != nil {
-		t.Fatalf("run(version) = %v, want nil", runErr)
+		t.Fatalf("version failed: %v", runErr)
 	}
 
 	return string(output)

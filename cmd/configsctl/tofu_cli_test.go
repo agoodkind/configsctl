@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	ansiblevault "github.com/sosedoff/ansible-vault-go"
+	"goodkind.io/configsctl/internal/testsecrets"
 )
 
 var configsctlBinary string
@@ -42,7 +42,13 @@ func runWithBuiltBinary(m *testing.M) int {
 	defer func() { _ = os.RemoveAll(buildDir) }()
 
 	configsctlBinary = filepath.Join(buildDir, "configsctl")
-	buildArgs := []string{"build"}
+	overlay, err := testsecrets.Overlay(buildDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+
+	buildArgs := []string{"build", "-overlay", overlay}
 	if raceEnabled() {
 		buildArgs = append(buildArgs, "-race")
 	}
@@ -76,7 +82,6 @@ func raceEnabled() bool {
 // Each vault value has at least 16 characters.
 // Tests identify exported values by their distinct lengths.
 const (
-	vaultUnlockText    = "fixture-phrase"
 	vaultAlphaValue    = "alpha-secret-value-001"
 	vaultBetaValue     = "beta-secret-value-00000002"
 	vaultRootValue     = "root-secret-value-000000000003"
@@ -203,22 +208,18 @@ func newConfigsTreeAt(t *testing.T, base string) configsTree {
 	writeFixtureFile(t, filepath.Join(tree.workspaces, "beta", "main.tf.json"), betaWorkspaceJSON)
 	writeFixtureFile(t, filepath.Join(tree.workspaces, "shared", "main.tf"), sharedModule)
 
-	passwordFile := filepath.Join(tree.home, ".config", "ansible", "vault.pass")
-	writeFixtureFile(t, passwordFile, vaultUnlockText+"\n")
-
-	vaultContent := "vault_alpha: " + vaultAlphaValue + "\n" +
-		"vault_beta: " + vaultBetaValue + "\n" +
-		"vault_root: " + vaultRootValue + "\n" +
-		"fixture_env_TF_VAR_prefixed: " + vaultPrefixedValue + "\n" +
-		"vault_unrelated: " + vaultOtherValue + "\n"
-	vaultFile := filepath.Join(tree.root, "ansible", "inventory", "group_vars", "all", "vault.yml")
-	if err := os.MkdirAll(filepath.Dir(vaultFile), 0o700); err != nil {
-		t.Fatalf("create vault directory: %v", err)
-	}
-
-	if err := ansiblevault.EncryptFile(vaultFile, vaultContent, vaultUnlockText); err != nil {
-		t.Fatalf("encrypt vault: %v", err)
-	}
+	testsecrets.Register(
+		t,
+		tree.root,
+		tree.home,
+		map[string]string{
+			"vault_alpha":                 vaultAlphaValue,
+			"vault_beta":                  vaultBetaValue,
+			"vault_root":                  vaultRootValue,
+			"fixture_env_TF_VAR_prefixed": vaultPrefixedValue,
+			"vault_unrelated":             vaultOtherValue,
+		},
+	)
 
 	writeFixtureFile(t, filepath.Join(tree.root, ".gitignore"), sourceFixtureIgnore)
 	sourceGit(t, tree, "init", "--initial-branch=main")
@@ -270,6 +271,8 @@ func runConfigsctlWithEnv(
 			"PATH=" + path,
 			"HOME=" + tree.home,
 			"TMPDIR=" + tempDir,
+			"OP_SERVICE_ACCOUNT_TOKEN=" + testsecrets.Token,
+			testsecrets.EnvironmentVariable + "=" + testsecrets.Path(tree.home),
 		},
 		extraEnv...,
 	)
