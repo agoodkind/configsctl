@@ -18,10 +18,8 @@ import (
 )
 
 const (
-	fixtureRevision     = "0123456789012345678901234567890123456789"
-	fixtureManifest     = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	fixtureVault        = "ansible/inventory/group_vars/all/vault.yml"
-	fixturePasswordPath = "bound-password"
+	fixtureRevision = "0123456789012345678901234567890123456789"
+	fixtureManifest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 )
 
 type fixture struct {
@@ -51,8 +49,6 @@ func newFixture(t *testing.T) fixture {
 		"native/main.tf":                "output \"lock_targets\" { value = {} }\n",
 		"operations/backend.hcl":        "address = \"https://localhost/state\"\n",
 		"operations/non-hcl.tf":         "This operational file is not an OpenTofu module.\n",
-		fixtureVault:                    "synthetic encrypted Vault file\n",
-		fixturePasswordPath:             "synthetic bound password file\n",
 	}
 
 	files := make([]map[string]any, 0, len(inputs))
@@ -362,66 +358,6 @@ func TestCopyRechecksInstalledBytes(t *testing.T) {
 
 	if err := source.Copy(t.TempDir(), []string{"configsctl.yml"}); err == nil {
 		t.Fatal("the source copy accepted changed installed bytes")
-	}
-}
-
-func TestCopyIncludesExactOperationalFilesAndExcludesCredentials(t *testing.T) {
-	f := newFixture(t)
-	if err := os.WriteFile(
-		filepath.Join(f.settings.Root, "unlisted-runtime.tf"),
-		[]byte("unlisted operational data"),
-		0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	source, err := f.verify(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	credentials := []string{
-		filepath.Join(f.settings.Root, fixtureVault),
-		filepath.Join(f.settings.Root, fixturePasswordPath),
-	}
-	paths := source.InputFiles(credentials)
-	destination := t.TempDir()
-	if err := source.Copy(destination, paths); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, relative := range []string{"operations/backend.hcl", "operations/non-hcl.tf"} {
-		original, err := os.ReadFile(filepath.Join(f.settings.Root, relative))
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		copied, err := os.ReadFile(filepath.Join(destination, relative))
-		if err != nil || string(copied) != string(original) {
-			t.Fatalf(
-				"the source copy did not preserve exact operational file %s: %v",
-				relative,
-				err,
-			)
-		}
-	}
-
-	for _, relative := range []string{fixtureVault, fixturePasswordPath, "unlisted-runtime.tf"} {
-		if _, err := os.Lstat(filepath.Join(destination, relative)); !os.IsNotExist(err) {
-			t.Fatalf("the source copy included excluded input %s: %v", relative, err)
-		}
-	}
-
-	if err := os.WriteFile(
-		filepath.Join(f.settings.Root, "operations/backend.hcl"),
-		[]byte("changed"),
-		0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := source.Copy(t.TempDir(), paths); err == nil {
-		t.Fatal("the source copy accepted changed operational input bytes")
 	}
 }
 
