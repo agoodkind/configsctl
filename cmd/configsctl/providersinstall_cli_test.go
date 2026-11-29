@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"goodkind.io/configsctl/internal/testsecrets"
 )
 
 const (
@@ -411,7 +413,7 @@ func TestProvidersInstallRefusesAnArchiveWithACorruptEnd(t *testing.T) {
 	}
 }
 
-func TestProvidersInstallPublishesACachedArchiveWithoutTheVault(t *testing.T) {
+func TestProvidersInstallPublishesACachedArchiveWithoutSecretManifest(t *testing.T) {
 	fixture := newInstallFixture(t)
 	release := newRelease(t, "tag-one", assignedVersion, "binary-one")
 	skipped := newRelease(t, "tag-skipped", "9.9.9", "binary-skipped")
@@ -422,19 +424,13 @@ func TestProvidersInstallPublishesACachedArchiveWithoutTheVault(t *testing.T) {
 		release.pinLine(hostPlatformName()),
 		skipped.pinLine(otherPlatform),
 	)
-	// An unreadable vault makes every command that loads secrets fail.
-	writeFixtureFile(
-		t,
-		filepath.Join(fixture.dir, "ansible", "inventory", "group_vars", "all", "vault.yml"),
-		"not a vault\n",
-	)
-	writeFixtureFile(
-		t,
-		filepath.Join(fixture.dir, ".config", "ansible", "vault.pass"),
-		"fixture-phrase\n",
-	)
-	if control := finishCommand(t, fixture.command("version")); control.exitCode == 0 {
-		t.Fatal("control: configsctl version succeeded with an unreadable vault")
+	// An invalid secret manifest makes every command that loads secrets fail.
+	writeFixtureFile(t, filepath.Join(fixture.dir, "secrets.json"), "invalid secret manifest\n")
+	command := fixture.command("keys")
+	command.Env = append(command.Env, testsecrets.Environment(fixture.dir)...)
+	control := finishCommand(t, command)
+	if control.exitCode == 0 || !strings.Contains(control.stderr, "JSON") {
+		t.Fatalf("keys did not reject malformed manifest JSON: %s", control.stderr)
 	}
 
 	result := fixture.install(t, pin)

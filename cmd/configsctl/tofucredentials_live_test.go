@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	ansiblevault "github.com/sosedoff/ansible-vault-go"
 	"go.yaml.in/yaml/v3"
+	"goodkind.io/configsctl/internal/testsecrets"
 )
 
 // This integration test changes only the configured deployment account password.
@@ -68,15 +68,8 @@ func TestDellCredentialSavedPlanLifecycle(t *testing.T) {
 		filepath.Join(fixture, "ansible", "inventory", "hosts.yml"),
 		"all:\n  children:\n    proxmox_servers:\n      hosts:\n        poweredge:\n          ansible_host: 3d06:bad:b01:300::254\n          ansible_user: root\n",
 	)
-	vaultDirectory := filepath.Join(fixture, "ansible", "inventory", "group_vars", "all")
-	if err := os.MkdirAll(vaultDirectory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Symlink(
-		filepath.Join(root, "ansible", "inventory", "group_vars", "all", "vault.yml"),
-		filepath.Join(vaultDirectory, "vault.yml"),
-	); err != nil {
+	manifestPath := filepath.Join(fixture, "secrets.json")
+	if err := os.Symlink(filepath.Join(root, "secrets.json"), manifestPath); err != nil {
 		t.Fatal(err)
 	}
 
@@ -105,14 +98,22 @@ func TestDellCredentialSavedPlanLifecycle(t *testing.T) {
 	}
 
 	writeFixtureFile(t, filepath.Join(workspace, "main.tf"), string(fixtureHCL))
+	realBinary := filepath.Join(t.TempDir(), "configsctl")
+	build := exec.CommandContext(context.Background(), "go", "build", "-o", realBinary, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build SDK CLI: %v\n%s", err, output)
+	}
+
+	binary := realBinary
+	environment := os.Environ()
 	run := func(args ...string) commandResult {
 		command := exec.CommandContext(
 			context.Background(),
-			configsctlBinary,
+			binary,
 			append([]string{"tofu", "firmware"}, args...)...,
 		)
 		command.Dir = fixture
-		command.Env = os.Environ()
+		command.Env = environment
 		var output bytes.Buffer
 		command.Stdout = &output
 		command.Stderr = &output
@@ -125,28 +126,21 @@ func TestDellCredentialSavedPlanLifecycle(t *testing.T) {
 		return result
 	}
 	requireSuccess(t, run("init", "-input=false"))
-	passwordPath, err := os.UserHomeDir()
-	if err != nil {
+	if err := os.Remove(manifestPath); err != nil {
 		t.Fatal(err)
 	}
 
-	unlock, err := os.ReadFile(filepath.Join(passwordPath, ".config", "ansible", "vault.pass"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	vaultPath := filepath.Join(vaultDirectory, "vault.yml")
-	if err := os.Remove(vaultPath); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := ansiblevault.EncryptFile(
-		vaultPath,
-		"vault_poweredge_idrac_rotator_password: placeholder-invalid-login-0001\n",
-		strings.TrimSpace(string(unlock)),
-	); err != nil {
-		t.Fatal(err)
-	}
+	storeDirectory := t.TempDir()
+	testsecrets.Register(
+		t,
+		fixture,
+		storeDirectory,
+		map[string]string{
+			"vault_poweredge_idrac_rotator_password": "placeholder-invalid-login-0001",
+		},
+	)
+	binary = configsctlBinary
+	environment = append(os.Environ(), testsecrets.Environment(storeDirectory)...)
 
 	failedLogin := run("plan", "-input=false", "-out=failed-login.plan")
 	if failedLogin.exitCode == 0 || !strings.Contains(failedLogin.stdout, "HTTP 401") {
@@ -154,17 +148,16 @@ func TestDellCredentialSavedPlanLifecycle(t *testing.T) {
 	}
 
 	requireNoFile(t, filepath.Join(workspace, "failed-login.plan"))
-	if err := os.Remove(vaultPath); err != nil {
+	if err := os.Remove(manifestPath); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := os.Symlink(
-		filepath.Join(root, "ansible", "inventory", "group_vars", "all", "vault.yml"),
-		vaultPath,
-	); err != nil {
+	if err := os.Symlink(filepath.Join(root, "secrets.json"), manifestPath); err != nil {
 		t.Fatal(err)
 	}
 
+	binary = realBinary
+	environment = os.Environ()
 	requireSuccess(t, run("plan", "-input=false", "-out=first.plan"))
 	first := run("apply", "-input=false", "first.plan")
 	requireSuccess(t, first)

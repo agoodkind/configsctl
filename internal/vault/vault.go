@@ -1,88 +1,115 @@
-// Package vault reads and updates the Ansible vault directly in the AES256 vault
-// format, so secret access does not shell out to ansible-vault. The vault is a
-// flat mapping of name to secret string.
+// Package vault resolves secret manifest references with the 1Password SDK.
 package vault
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
-	"fmt"
-	"log/slog"
-	"maps"
 	"os"
 	"sort"
 	"strings"
 
-	ansiblevault "github.com/sosedoff/ansible-vault-go"
-	"go.yaml.in/yaml/v3"
+	onepassword "github.com/1password/onepassword-sdk-go"
 )
 
-// fingerprintHexLen is the number of hex characters of the keyed digest shown
-// per key. The digest is HMAC keyed by the vault password, so an attacker
-// without the password cannot use it regardless of length; the truncation is
-// only for readability and is wide enough (32 bits) to separate distinct keys.
-const fingerprintHexLen = 8
+// ServiceAccountEnvironment selects the SDK authentication variable.
+const ServiceAccountEnvironment = "OP_SERVICE_ACCOUNT_TOKEN"
 
-// Keys returns the vault key names, sorted.
-func Keys(vaultPath, passwordFile string) ([]string, error) {
-	mapping, err := decryptMapping(vaultPath, passwordFile)
+const fingerprintHexLength = 8
+
+// Backend defines the SDK operations used by the secret store.
+type Backend interface {
+	Resolve(ctx context.Context, reference string) (string, error)
+	ResolveAll(ctx context.Context, references []string) (onepassword.ResolveAllResponse, error)
+	Get(ctx context.Context, vaultID, itemID string) (onepassword.Item, error)
+	Put(ctx context.Context, item onepassword.Item) (onepassword.Item, error)
+}
+
+// Store binds a validated manifest to an authenticated SDK client.
+type Store struct {
+	manifest Manifest
+	path     string
+	backend  Backend
+}
+
+// Token reads the required service account token from the process environment.
+func Token() (string, error) {
+	token := os.Getenv(ServiceAccountEnvironment)
+	if strings.TrimSpace(token) == "" {
+		return "", errTokenRequired
+	}
+
+	return token, nil
+}
+
+// Open authenticates with 1Password without desktop authorization.
+func Open(ctx context.Context, path, token string) (*Store, error) {
+	manifest, err := ReadManifest(path)
 	if err != nil {
 		return nil, err
 	}
 
-	names := make([]string, 0, len(mapping))
-	for name := range mapping {
-		names = append(names, name)
+	if strings.TrimSpace(token) == "" {
+		return nil, errTokenRequired
 	}
 
-	sort.Strings(names)
+	backend, err := newBackend(ctx, token)
+	if err != nil {
+		return nil, errAuthentication
+	}
 
-	return names, nil
+	return NewStore(path, manifest, backend)
 }
 
-// KeyDetail is one vault entry's non-secret metadata: the key name, the byte
-// length of its value, and a keyed fingerprint of the value.
+// NewStore validates a manifest and accepts the SDK operation boundary.
+func NewStore(path string, manifest Manifest, backend Backend) (*Store, error) {
+	if err := manifest.Validate(); err != nil {
+		return nil, err
+	}
+
+	if backend == nil {
+		return nil, errBackendRequired
+	}
+
+	return &Store{manifest: manifest, path: path, backend: backend}, nil
+}
+
+// Keys returns sorted logical secret keys.
+func Keys(path, token string) ([]string, error) {
+	manifest, err := ReadManifest(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return sortedKeys(manifest.Secrets), nil
+}
+
+// KeyDetail reports a key name, byte length, and token-keyed fingerprint.
 type KeyDetail struct {
 	Name        string
 	Length      int
 	Fingerprint string
 }
 
-// KeyDetails returns each vault key's name, value byte length, and keyed
-// fingerprint, sorted by name. It never returns secret values. The fingerprint
-// is HMAC-SHA256 over the value with the vault password as the key, so only a
-// holder of the vault password can compute or verify it; that holder can
-// already decrypt the vault, so the fingerprint discloses nothing further while
-// still letting equal values across keys or environments be compared.
-func KeyDetails(vaultPath, passwordFile string) ([]KeyDetail, error) {
-	password, err := readPassword(passwordFile)
+// KeyDetails computes fingerprints keyed by the current service account token.
+// Comparisons require the same token.
+func KeyDetails(path, token string) ([]KeyDetail, error) {
+	values, err := Values(path, token)
 	if err != nil {
 		return nil, err
 	}
 
-	mapping, err := decryptMapping(vaultPath, passwordFile)
-	if err != nil {
-		return nil, err
-	}
-
-	names := make([]string, 0, len(mapping))
-	for name := range mapping {
-		names = append(names, name)
-	}
-
-	sort.Strings(names)
-
-	details := make([]KeyDetail, 0, len(names))
-	for _, name := range names {
-		value := mapping[name]
+	details := make([]KeyDetail, 0, len(values))
+	for _, key := range sortedKeys(values) {
+		mac := hmac.New(sha256.New, []byte(token))
+		mac.Write([]byte(values[key]))
 		details = append(
 			details,
 			KeyDetail{
-				Name:        name,
-				Length:      len(value),
-				Fingerprint: fingerprint(password, value),
+				Name:        key,
+				Length:      len(values[key]),
+				Fingerprint: hex.EncodeToString(mac.Sum(nil))[:fingerprintHexLength],
 			},
 		)
 	}
@@ -90,196 +117,123 @@ func KeyDetails(vaultPath, passwordFile string) ([]KeyDetail, error) {
 	return details, nil
 }
 
-// fingerprint computes a short keyed digest of value, using the vault password
-// as the HMAC key so the digest is meaningless to anyone without the password.
-func fingerprint(password, value string) string {
-	mac := hmac.New(sha256.New, []byte(password))
-	mac.Write([]byte(value))
-	sum := mac.Sum(nil)
-
-	return hex.EncodeToString(sum)[:fingerprintHexLen]
+// Secret resolves one logical manifest key.
+func Secret(key, path, token string) (string, error) {
+	return SecretContext(context.Background(), key, path, token)
 }
 
-// Secret returns one vault value.
-func Secret(key, vaultPath, passwordFile string) (string, error) {
-	mapping, err := decryptMapping(vaultPath, passwordFile)
+// SecretContext resolves a key within the caller's cancellation context.
+func SecretContext(ctx context.Context, key, path, token string) (string, error) {
+	values, reused, err := snapshotValues(ctx, path, token)
 	if err != nil {
 		return "", err
 	}
 
-	value, ok := mapping[key]
+	if reused {
+		value, exists := values[key]
+		if !exists {
+			return "", secretError(key, errMissingKey)
+		}
+
+		return value, nil
+	}
+
+	store, err := Open(ctx, path, token)
+	if err != nil {
+		return "", err
+	}
+
+	return store.Secret(ctx, key)
+}
+
+// Secret resolves one referenced field without exposing SDK diagnostic bodies.
+func (s *Store) Secret(ctx context.Context, key string) (string, error) {
+	entry, ok := s.manifest.Secrets[key]
 	if !ok {
-		return "", fmt.Errorf("vault key not found: %s", key)
+		return "", secretError(key, errMissingKey)
+	}
+
+	value, err := s.backend.Resolve(ctx, entry.Reference)
+	if err != nil {
+		return "", secretError(key, errResolve)
 	}
 
 	return value, nil
 }
 
-// Values returns the decrypted vault as a name -> value map. It is the bulk
-// accessor the redaction layer uses to learn every secret value; callers must
-// not print the values.
-func Values(vaultPath, passwordFile string) (map[string]string, error) {
-	return decryptMapping(vaultPath, passwordFile)
+// Values resolves every manifest reference for process redaction.
+func Values(path, token string) (map[string]string, error) {
+	return ValuesContext(context.Background(), path, token)
 }
 
-// SetSecrets merges a YAML mapping into the vault, preserving other keys, and
-// reports the added and updated key names.
-func SetSecrets(stdin, vaultPath, passwordFile string) ([]string, []string, error) {
-	incoming, err := parseMapping(stdin)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	if len(incoming) == 0 {
-		return nil, nil, errors.New("stdin must contain a YAML mapping of key to value")
-	}
-
-	password, err := readPassword(passwordFile)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	existing, err := decryptMapping(vaultPath, passwordFile)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	added, updated := classifyKeys(incoming, existing)
-	merged := make(map[string]string, len(existing)+len(incoming))
-	maps.Copy(merged, existing)
-	maps.Copy(merged, incoming)
-	if err := encryptMapping(vaultPath, password, merged); err != nil {
-		return nil, nil, err
-	}
-
-	return added, updated, nil
-}
-
-// RenameSecret writes the value of oldKey under newKey and deletes oldKey. It
-// returns an error when oldKey is absent or newKey exists.
-func RenameSecret(oldKey, newKey, vaultPath, passwordFile string) error {
-	password, err := readPassword(passwordFile)
-	if err != nil {
-		return err
-	}
-
-	mapping, err := decryptMappingWithPassword(vaultPath, password)
-	if err != nil {
-		return err
-	}
-
-	value, ok := mapping[oldKey]
-	if !ok {
-		return fmt.Errorf("vault key not found: %s", oldKey)
-	}
-
-	if _, exists := mapping[newKey]; exists {
-		return fmt.Errorf("vault key already exists: %s", newKey)
-	}
-
-	delete(mapping, oldKey)
-	mapping[newKey] = value
-
-	return encryptMapping(vaultPath, password, mapping)
-}
-
-// DeleteSecrets deletes keys from the vault. When one key is absent it
-// returns an error and writes nothing.
-func DeleteSecrets(keys []string, vaultPath, passwordFile string) error {
-	password, err := readPassword(passwordFile)
-	if err != nil {
-		return err
-	}
-
-	mapping, err := decryptMappingWithPassword(vaultPath, password)
-	if err != nil {
-		return err
-	}
-
-	for _, key := range keys {
-		if _, ok := mapping[key]; !ok {
-			return fmt.Errorf("vault key not found: %s", key)
-		}
-	}
-
-	for _, key := range keys {
-		delete(mapping, key)
-	}
-
-	return encryptMapping(vaultPath, password, mapping)
-}
-
-func decryptMapping(vaultPath, passwordFile string) (map[string]string, error) {
-	password, err := readPassword(passwordFile)
+// ValuesContext resolves the manifest within the caller's cancellation context.
+func ValuesContext(ctx context.Context, path, token string) (map[string]string, error) {
+	values, reused, err := snapshotValues(ctx, path, token)
 	if err != nil {
 		return nil, err
 	}
 
-	return decryptMappingWithPassword(vaultPath, password)
-}
+	if reused {
+		return values, nil
+	}
 
-func decryptMappingWithPassword(vaultPath, password string) (map[string]string, error) {
-	plain, err := ansiblevault.DecryptFile(vaultPath, password)
+	store, err := Open(ctx, path, token)
 	if err != nil {
-		slog.Error("vault decrypt failed", "path", vaultPath, "err", err)
-		return nil, fmt.Errorf("decrypt %s: %w", vaultPath, err)
+		return nil, err
 	}
 
-	return parseMapping(plain)
+	return store.Values(ctx)
 }
 
-func encryptMapping(vaultPath, password string, mapping map[string]string) error {
-	out, err := yaml.Marshal(mapping)
+// Values resolves all logical keys and stops if any reference fails.
+//
+// One SDK batch resolves the complete manifest. Each response must match the
+// referenced vault and item before the method returns any values.
+//
+// Example:
+//
+//	values, err := store.Values(ctx)
+func (s *Store) Values(ctx context.Context) (map[string]string, error) {
+	values := make(map[string]string, len(s.manifest.Secrets))
+	if len(s.manifest.Secrets) == 0 {
+		return values, nil
+	}
+
+	keys := sortedKeys(s.manifest.Secrets)
+
+	references := make([]string, 0, len(keys))
+	for _, key := range keys {
+		references = append(references, s.manifest.Secrets[key].Reference)
+	}
+
+	resolved, err := s.backend.ResolveAll(ctx, references)
 	if err != nil {
-		slog.Error("vault marshal failed", "err", err)
-		return fmt.Errorf("marshal vault: %w", err)
+		return nil, errResolve
 	}
 
-	if err := ansiblevault.EncryptFile(vaultPath, string(out), password); err != nil {
-		slog.Error("vault encrypt failed", "path", vaultPath, "err", err)
-		return fmt.Errorf("encrypt %s: %w", vaultPath, err)
-	}
-
-	return nil
-}
-
-func parseMapping(content string) (map[string]string, error) {
-	if strings.TrimSpace(content) == "" {
-		return map[string]string{}, nil
-	}
-
-	mapping := map[string]string{}
-	if err := yaml.Unmarshal([]byte(content), &mapping); err != nil {
-		slog.Error("vault yaml parse failed", "err", err)
-		return nil, fmt.Errorf("parse vault yaml: %w", err)
-	}
-
-	return mapping, nil
-}
-
-func readPassword(passwordFile string) (string, error) {
-	data, err := os.ReadFile(passwordFile)
-	if err != nil {
-		slog.Error("vault password read failed", "path", passwordFile, "err", err)
-		return "", fmt.Errorf("read vault password: %w", err)
-	}
-
-	return strings.TrimSpace(string(data)), nil
-}
-
-func classifyKeys(incoming, existing map[string]string) ([]string, []string) {
-	var added, updated []string
-
-	for key := range incoming {
-		if _, ok := existing[key]; ok {
-			updated = append(updated, key)
-		} else {
-			added = append(added, key)
+	for _, key := range keys {
+		reference := s.manifest.Secrets[key].Reference
+		result, exists := resolved.IndividualResponses[reference]
+		parts := referenceParts(reference)
+		if !exists || result.Error != nil || result.Content == nil ||
+			result.Content.VaultID != parts[0] ||
+			result.Content.ItemID != parts[1] {
+			return nil, secretError(key, errResolve)
 		}
+
+		values[key] = result.Content.Secret
 	}
 
-	sort.Strings(added)
-	sort.Strings(updated)
+	return values, nil
+}
 
-	return added, updated
+func sortedKeys[T interface{ string | Entry | []string }](values map[string]T) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+
+	sort.Strings(keys)
+
+	return keys
 }

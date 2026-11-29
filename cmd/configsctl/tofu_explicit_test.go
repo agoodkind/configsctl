@@ -219,6 +219,7 @@ func (f explicitFixture) mutateWorkspace(
 		},
 		f.extraEnv...,
 	)
+	command.Env = append(command.Env, secretFixtureEnvironment(f.tree)...)
 	command.Stdin = strings.NewReader(f.stdin)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout

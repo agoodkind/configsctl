@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"goodkind.io/configsctl/internal/statemigration"
+	"goodkind.io/configsctl/internal/testsecrets"
 )
 
 const (
@@ -56,18 +57,19 @@ func fixtureGit(t *testing.T, tree configsTree, args ...string) string {
 
 func commitMigrationFixture(t *testing.T, tree configsTree, paths ...string) string {
 	t.Helper()
+	name, email := testsecrets.GitIdentity(t, "Configsctl Test", "configsctl-test@example.invalid")
 	fixtureGit(t, tree, append([]string{"add", "--"}, paths...)...)
 	fixtureGit(
 		t,
 		tree,
 		"-c",
-		"user.name=Configsctl Test",
+		"user.name="+name,
 		"-c",
-		"user.email=configsctl-test@example.invalid",
+		"user.email="+email,
 		"-c",
 		"commit.gpgsign=false",
 		"-c",
-		"core.hooksPath=/dev/null",
+		"core.hooksPath="+t.TempDir(),
 		"commit",
 		"-m",
 		"Save synthetic migration configuration",
@@ -163,7 +165,14 @@ func newCLIMigrationWithTree(t *testing.T, tree configsTree) cliMigration {
 		migrationFixtureFile(t, "destination.tf"),
 	)
 	fixtureGit(t, tree, "init", "--initial-branch=main")
-	recovery := commitMigrationFixture(t, tree, ".gitignore", settingsName, "workspaces", "ansible")
+	recovery := commitMigrationFixture(
+		t,
+		tree,
+		".gitignore",
+		settingsName,
+		"workspaces",
+		"secrets.json",
+	)
 
 	for _, selector := range []string{"legacy", "application"} {
 		args := tofuArgs(selector, "init", "-input=false")
@@ -175,17 +184,7 @@ func newCLIMigrationWithTree(t *testing.T, tree configsTree) cliMigration {
 	identity := migrationCLIStateIdentity(t, tree, "legacy", legacyInstance)
 	private := t.TempDir()
 	original := filepath.Join(private, "original")
-	fixtureGit(
-		t,
-		tree,
-		"-c",
-		"core.hooksPath=/dev/null",
-		"clone",
-		"--no-hardlinks",
-		"--",
-		tree.root,
-		original,
-	)
+	fixtureGit(t, tree, "clone", "--no-hardlinks", "--", tree.root, original)
 	before := inspectCLIWorkspace(t, tree, "legacy", filepath.Join(private, "source-inspection"))
 	destination := inspectCLIWorkspace(
 		t,

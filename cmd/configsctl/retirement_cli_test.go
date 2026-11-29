@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"goodkind.io/configsctl/internal/testsecrets"
 )
 
 func retirementRun(t *testing.T, dir, program string, args ...string) string {
@@ -46,15 +48,16 @@ func retirementInstall(t *testing.T, dir, destination, fixture string) {
 
 func retirementCommit(t *testing.T, repo string) string {
 	t.Helper()
+	name, email := testsecrets.GitIdentity(t, "Test", "test@example.invalid")
 	retirementRun(t, repo, "git", "add", "-A")
 	retirementRun(
 		t,
 		repo,
 		"git",
 		"-c",
-		"user.name=Test",
+		"user.name="+name,
 		"-c",
-		"user.email=test@example.invalid",
+		"user.email="+email,
 		"-c",
 		"commit.gpgsign=false",
 		"commit",

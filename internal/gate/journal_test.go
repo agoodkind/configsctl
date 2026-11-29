@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"goodkind.io/configsctl/internal/gate"
+	"goodkind.io/configsctl/internal/testsecrets"
 )
 
 type journalLine struct {
@@ -28,13 +29,14 @@ func serveInto(t *testing.T, clone, runsDir, sshCommand, request string) (string
 	t.Helper()
 	var out bytes.Buffer
 	server := gate.Server{
-		Repo:              gate.Repo{Dir: clone},
-		Runs:              gate.Runs{Dir: runsDir},
-		Requester:         "claude",
-		Controller:        "controller-test",
-		Self:              "/usr/local/bin/configsctl",
-		Out:               &out,
-		VaultPasswordFile: vaultPasswordFile(clone),
+		Repo:                gate.Repo{Dir: clone},
+		Runs:                gate.Runs{Dir: runsDir},
+		Requester:           "claude",
+		Controller:          "controller-test",
+		Self:                "/usr/local/bin/configsctl",
+		Out:                 &out,
+		ServiceAccountToken: testsecrets.Token,
+		LoadSecretPatterns:  loadSecretPatterns,
 	}
 	err := server.Serve(t.Context(), sshCommand, strings.NewReader(request))
 
@@ -196,7 +198,7 @@ func TestGateMasksVaultSecretsInALogsAnswer(t *testing.T) {
 	}
 }
 
-func TestGateRefusesADeployWhenTheVaultIsMissing(t *testing.T) {
+func TestGateRefusesADeployWhenTheManifestIsMissing(t *testing.T) {
 	clone, onMain, _ := controllerClone(t)
 	if err := os.Remove(vaultPath(clone)); err != nil {
 		t.Fatalf("remove vault: %v", err)
@@ -243,5 +245,21 @@ func requireMasked(t *testing.T, name string, raw json.RawMessage) {
 	if extraVars["token"] != "<redacted:vault_deploy_token>" ||
 		strings.Contains(string(raw), deployToken) {
 		t.Fatalf("%s = %s, want the token masked", name, raw)
+	}
+}
+
+func TestGateRefusesShortResolvedSecretsBeforeDispatch(t *testing.T) {
+	root := t.TempDir()
+	clone := filepath.Join(root, "clone")
+	testsecrets.Register(t, clone, root, map[string]string{"vault_short": "short"})
+	runsDir := filepath.Join(root, "runs")
+	out, err := serveInto(t, clone, runsDir, "request", `{"kind":"runs"}`)
+	if err == nil || !strings.Contains(err.Error(), "shorter than") || out != "" {
+		t.Fatalf("gate did not refuse the short resolved value (output %q, error %v)", out, err)
+	}
+
+	lines := readJournal(t, runsDir)
+	if len(lines) != 1 || lines[0].Result != "error" || lines[0].Run != "" {
+		t.Fatalf("gate did not record its refusal before dispatch: %+v", lines)
 	}
 }

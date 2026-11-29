@@ -2,13 +2,16 @@ package gate_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	ansiblevault "github.com/sosedoff/ansible-vault-go"
+	"goodkind.io/configsctl/internal/redact"
+	"goodkind.io/configsctl/internal/testsecrets"
+	"goodkind.io/configsctl/internal/vault"
 
 	"goodkind.io/configsctl/internal/gate"
 )
@@ -32,44 +35,55 @@ func controllerClone(t *testing.T) (clone, onMain, offMain string) {
 	return clone, onMain, offMain
 }
 
-const (
-	vaultUnlockText = "fixture-phrase"
-	deployToken     = "deploy-token-0123456789abcdef"
-)
+const deployToken = "deploy-token-0123456789abcdef"
 
-func vaultPasswordFile(clone string) string {
-	return filepath.Join(filepath.Dir(clone), "vault.pass")
-}
-
-func vaultPath(clone string) string {
-	return filepath.Join(clone, "ansible", "inventory", "group_vars", "all", "vault.yml")
-}
+func vaultPath(clone string) string { return filepath.Join(clone, "secrets.json") }
 
 func writeVault(t *testing.T, clone string) {
 	t.Helper()
-	if err := os.WriteFile(
-		vaultPasswordFile(clone),
-		[]byte(vaultUnlockText+"\n"),
-		0o600,
-	); err != nil {
-		t.Fatalf("write vault password file: %v", err)
+	testsecrets.Register(
+		t,
+		clone,
+		filepath.Dir(clone),
+		map[string]string{"vault_deploy_token": deployToken},
+	)
+}
+
+func loadSecretPatterns(root, token string) ([]redact.Pattern, error) {
+	path := vaultPath(root)
+	manifest, err := vault.ReadManifest(path)
+	if err != nil {
+		return nil, err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(vaultPath(clone)), 0o700); err != nil {
-		t.Fatalf("create vault directory: %v", err)
+	store, err := vault.NewStore(
+		path,
+		manifest,
+		testsecrets.Backend{Path: testsecrets.Path(filepath.Dir(root))},
+	)
+	if err != nil {
+		return nil, err
 	}
 
-	if err := ansiblevault.EncryptFile(
-		vaultPath(clone),
-		"vault_deploy_token: "+deployToken+"\n",
-		vaultUnlockText,
-	); err != nil {
-		t.Fatalf("encrypt vault: %v", err)
+	values, err := store.Values(context.Background())
+	if err != nil {
+		return nil, err
 	}
+
+	patterns := []redact.Pattern{{Value: []byte(token), Label: vault.ServiceAccountEnvironment}}
+
+	for key, value := range values {
+		if value != "" {
+			patterns = append(patterns, redact.Pattern{Value: []byte(value), Label: key})
+		}
+	}
+
+	return patterns, nil
 }
 
 func commitFile(t *testing.T, repo, path string) {
 	t.Helper()
+	name, email := testsecrets.GitIdentity(t, "test", "test@example.test")
 	full := filepath.Join(repo, path)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", path, err)
@@ -84,13 +98,13 @@ func commitFile(t *testing.T, repo, path string) {
 		t,
 		repo,
 		"-c",
-		"user.name=test",
+		"user.name="+name,
 		"-c",
-		"user.email=test@example.test",
+		"user.email="+email,
 		"-c",
 		"commit.gpgsign=false",
 		"-c",
-		"core.hooksPath=/dev/null",
+		"core.hooksPath="+t.TempDir(),
 		"commit",
 		"--quiet",
 		"-m",
@@ -114,13 +128,14 @@ func serve(t *testing.T, clone, sshCommand, request string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
 	server := gate.Server{
-		Repo:              gate.Repo{Dir: clone},
-		Runs:              gate.Runs{Dir: filepath.Join(t.TempDir(), "runs")},
-		Requester:         "claude",
-		Controller:        "controller-test",
-		Self:              "/usr/local/bin/configsctl",
-		Out:               &out,
-		VaultPasswordFile: vaultPasswordFile(clone),
+		Repo:                gate.Repo{Dir: clone},
+		Runs:                gate.Runs{Dir: filepath.Join(t.TempDir(), "runs")},
+		Requester:           "claude",
+		Controller:          "controller-test",
+		Self:                "/usr/local/bin/configsctl",
+		Out:                 &out,
+		ServiceAccountToken: testsecrets.Token,
+		LoadSecretPatterns:  loadSecretPatterns,
 	}
 	err := server.Serve(t.Context(), sshCommand, strings.NewReader(request))
 
