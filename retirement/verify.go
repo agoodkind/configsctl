@@ -97,7 +97,7 @@ func verifyChanges(
 		var missing []hcl.Traversal
 		headModule := after.modules[dir]
 		retainedBackend := headModule != nil &&
-			sameBackend(before.modules[dir].backend, headModule.backend)
+			sameBackend(ctx, before.modules[dir], headModule)
 
 		for target := range old.roots[dir] {
 			if !current.roots[dir][target] ||
@@ -144,6 +144,12 @@ func verifyRoot(
 		return errMissingEncryption
 	}
 
+	resolved, err := configuration.resolveBackend(ctx)
+	if err != nil {
+		return err
+	}
+
+	configuration = resolved
 	backend := configuration.backend.block.Labels[0]
 	args, err := backendArguments(backend, original, configuration.backend)
 	if err != nil {
@@ -243,7 +249,7 @@ func backendArguments(kind, original string, block *sourceBlock) ([]string, erro
 		return nil, nil
 	}
 
-	if kind != "local" {
+	if kind != localName {
 		return nil, errUnsupportedBackend
 	}
 
@@ -253,12 +259,12 @@ func backendArguments(kind, original string, block *sourceBlock) ([]string, erro
 	}
 
 	defaults := map[string]string{
-		"path":          "terraform.tfstate",
+		pathName:        "terraform.tfstate",
 		"workspace_dir": "terraform.tfstate.d",
 	}
 	var args []string
 
-	for _, key := range []string{"path", "workspace_dir"} {
+	for _, key := range []string{pathName, "workspace_dir"} {
 		value := defaults[key]
 		if attr := attrs[key]; attr != nil {
 			v, d := attr.Expr.Value(nil)
