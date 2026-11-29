@@ -407,7 +407,7 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 		savedPlan = workspacePath(workspaceDir, savedPlan)
 	}
 
-	prepared, err := providerreleases.Prepare(
+	ctx, prepared, err := providerreleases.Prepare(
 		ctx,
 		providerreleases.Request{
 			Releases:    loaded.Tofu.ProviderReleases,
@@ -424,14 +424,15 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 		},
 	)
 	if err != nil {
-		return err
+		slog.Error("tofu.providers_preparation_failed", "err", err)
+		return fmt.Errorf("prepare OpenTofu providers: %w", err)
 	}
 	defer prepared.Release()
 	if prepared.Initialized {
 		return nil
 	}
 
-	ctx, childEnv = prepared.Context, prepared.Environment
+	childEnv = prepared.Environment
 	loaded.Tofu.providerConfig = prepared.Configuration
 
 	if usesCredential {

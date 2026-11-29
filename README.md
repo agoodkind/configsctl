@@ -78,11 +78,18 @@ release metadata and download missing archives. It installs each verified
 archive with the mirror version `0.<publication Unix seconds>.<release ID>`.
 Provider version constraints must accept that version.
 
+When the backend needs its first initialization, configsctl prepares all
+mapped archives. OpenTofu then selects the providers that the configuration
+and the backend state require. `init -backend=false` reads the configuration
+for provider requirements. Installed source uses the user cache for new
+archives and packages.
+
 Commit a workspace's third-party provider lock entries in
 `.terraform.providers.hcl`. Remove `.terraform.lock.hcl` from Git and add it to
 `.gitignore`. configsctl reads the committed seed when preparing a runtime
 lock. When a workspace lacks a seed, configsctl keeps third-party selections
-from the existing runtime lock. OpenTofu initializes with those selections
+from the existing runtime lock. When both files exist, the seed takes
+precedence for entries it lists. OpenTofu initializes with those selections
 before planning or applying. An explicit `init` accepts its usual backend
 options. The provider installer continues to support exact pins in workspaces
 that omit `tofu.provider_releases`.

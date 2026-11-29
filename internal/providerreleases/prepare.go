@@ -1,11 +1,14 @@
 package providerreleases
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"goodkind.io/configsctl/internal/tofuargs"
@@ -26,7 +29,6 @@ type Request struct {
 
 // Prepared contains the updated OpenTofu environment and workspace lease.
 type Prepared struct {
-	Context       context.Context
 	Environment   []string
 	Configuration string
 	Release       func()
@@ -35,14 +37,39 @@ type Prepared struct {
 
 type providerPreparation struct {
 	Request
+
 	configuration string
 }
 
+var (
+	errProviderSourceOverride = errors.New(
+		"select source through configsctl tofu <workspace> when using tofu.provider_releases",
+	)
+	errProviderUpgrade = errors.New(
+		"remove -upgrade from init to preserve third-party provider selections",
+	)
+	errProviderLockMissing = errors.New(
+		"OpenTofu initialization did not produce a runtime provider lock",
+	)
+	errProviderLockChanged = errors.New(
+		"OpenTofu initialization changed the saved plan provider lock. Regenerate the saved plan",
+	)
+	errInstalledProviderCache = errors.New(
+		"set the user cache directory outside the installed source before selecting providers",
+	)
+	errReadonlyProviderLock = errors.New(
+		"init would change the runtime provider lock. Run init without -lockfile=readonly first",
+	)
+)
+
 // Prepare selects providers and initializes OpenTofu under the workspace lease.
-func Prepare(ctx context.Context, input Request) (Prepared, error) {
+//
+// The caller passes the verified root and the complete OpenTofu environment.
+//
+// For example, a caller defers prepared.Release() before dispatching plan.
+func Prepare(ctx context.Context, input Request) (context.Context, Prepared, error) {
 	if len(input.Releases) == 0 {
-		return Prepared{
-			Context:       ctx,
+		return ctx, Prepared{
 			Environment:   input.Environment,
 			Configuration: "",
 			Release:       func() {},
@@ -52,18 +79,17 @@ func Prepare(ctx context.Context, input Request) (Prepared, error) {
 
 	release, err := leaseProviderWorkspace(input.Workspace)
 	if err != nil {
-		return Prepared{}, err
+		return ctx, Prepared{}, err
 	}
 
 	request := providerPreparation{Request: input, configuration: ""}
 	prepared, initialized, err := request.prepare(ctx)
 	if err != nil {
 		release()
-		return Prepared{}, err
+		return ctx, Prepared{}, err
 	}
 
-	return Prepared{
-		Context:       prepared,
+	return prepared, Prepared{
 		Environment:   request.Environment,
 		Configuration: request.configuration,
 		Release:       release,
@@ -78,12 +104,9 @@ func ChangesLock(args []string) bool {
 		return false
 	}
 
-	switch tofuargs.Subcommand(args) {
-	case tofuInit, tofuargs.Plan, tofuargs.Apply, tofuargs.Destroy:
-		return true
-	default:
-		return false
-	}
+	command := tofuargs.Subcommand(args)
+
+	return command == tofuInit || command == tofuargs.Plan || command == tofuargs.Apply
 }
 
 func (request *providerPreparation) prepare(ctx context.Context) (context.Context, bool, error) {
@@ -118,20 +141,16 @@ func (request *providerPreparation) prepare(ctx context.Context) (context.Contex
 		return ctx, false, err
 	}
 
-	base := current
+	runtime := current
 	if persistent.exists {
-		base = persistent
-	}
-
-	if seed.exists {
-		base = seed
+		runtime = persistent
 	}
 
 	if request.SavedPlan != "" {
 		return request.restorePlan(ctx, request.SavedPlan, lockPath, current, seed.exists)
 	}
 
-	return request.selectReleases(ctx, lockPath, current, base, seed.exists)
+	return request.selectReleases(ctx, lockPath, current, runtime, seed)
 }
 
 func rejectProviderSourceOverrides(args []string) error {
@@ -146,10 +165,7 @@ func rejectProviderSourceOverrides(args []string) error {
 
 		option, _, _ := strings.Cut(strings.TrimLeft(argument, "-"), "=")
 		if option == "chdir" || option == "from-module" {
-			return fmt.Errorf(
-				"tofu.provider_releases requires selecting source through configsctl tofu <workspace>; remove -%s",
-				option,
-			)
+			return fmt.Errorf("remove -%s: %w", option, errProviderSourceOverride)
 		}
 	}
 
@@ -160,16 +176,15 @@ func (request *providerPreparation) installedLock(
 	current providerLockFile,
 ) (providerLockFile, error) {
 	if !request.Installed || current.exists {
-		return providerLockFile{}, nil
+		return providerLockFile{data: nil, exists: false}, nil
 	}
 
 	return readProviderLock(request.installedLockPath())
 }
 
 func (request *providerPreparation) installedLockPath() string {
-	root := request.Root
 	return filepath.Join(
-		providerDataDirectory(root, request.Environment),
+		providerDataDirectory(request.Root, request.Environment),
 		"configsctl.providers.lock.hcl",
 	)
 }
@@ -178,36 +193,42 @@ func (request *providerPreparation) selectReleases(
 	ctx context.Context,
 	lockPath string,
 	current providerLockFile,
-	base providerLockFile,
-	seeded bool,
+	runtime providerLockFile,
+	seed providerLockFile,
 ) (context.Context, bool, error) {
-	sources, err := requiredReleaseSources(ctx, *request)
+	requirements, err := requiredReleaseSources(ctx, *request)
 	if err != nil {
 		return ctx, false, err
 	}
 
-	if len(sources) == 0 && !seeded {
+	if len(requirements.sources) == 0 && !seed.exists {
 		return ctx, false, request.configureMirror()
 	}
 
-	if err := requireWritableProviderLock(
-		ctx,
-		request.Workspace,
-		request.Installed,
-		current,
-	); err != nil {
-		return ctx, false, err
+	if !request.readonlyInit() {
+		if err := requireWritableProviderLock(
+			ctx,
+			request.Workspace,
+			request.Installed,
+			current,
+		); err != nil {
+			return ctx, false, err
+		}
 	}
 
-	if tofuargs.Subcommand(request.Args) == "init" &&
+	if tofuargs.Subcommand(request.Args) == tofuInit &&
 		tofuargs.BooleanArgument(request.Args, "upgrade", false) {
-		return ctx, false, errors.New(
-			"remove -upgrade from init; tofu.provider_releases preserves third-party provider selections",
-		)
+		return ctx, false, errProviderUpgrade
 	}
 
-	record := providerPlanRecord{Releases: nil, Lock: nil, path: ""}
-	rows, err := request.discoverReleases(ctx, sources, &record)
+	record := providerPlanRecord{
+		Releases:   nil,
+		Lock:       nil,
+		PlanSHA256: "",
+		path:       "",
+		bootstrap:  requirements.bootstrap,
+	}
+	rows, err := request.discoverReleases(ctx, requirements.sources, &record)
 	if err != nil {
 		return ctx, false, err
 	}
@@ -217,7 +238,7 @@ func (request *providerPreparation) selectReleases(
 		return ctx, false, err
 	}
 
-	record.Lock, err = seedProviderLock(base.data, request.Releases, rows, mirror)
+	record.Lock, err = seedProviderLock(seed, runtime, request.Releases, rows, mirror)
 	if err != nil {
 		return ctx, false, err
 	}
@@ -267,17 +288,19 @@ func (request *providerPreparation) restorePlan(
 ) (context.Context, bool, error) {
 	record, err := loadProviderPlan(plan)
 	if errors.Is(err, os.ErrNotExist) && !seeded {
-		sources, sourceErr := requiredReleaseSources(ctx, *request)
+		requirements, sourceErr := requiredReleaseSources(ctx, *request)
 		if sourceErr != nil {
 			return ctx, false, sourceErr
 		}
 
-		if len(sources) == 0 {
+		if len(requirements.sources) == 0 {
 			return ctx, false, request.configureMirror()
 		}
 	}
 
 	if err != nil {
+		slog.Error("providers.plan_record_read_failed", "err", err)
+
 		return ctx, false, fmt.Errorf(
 			"regenerate the saved plan with configsctl tofu plan; its provider record is unavailable or invalid: %w",
 			err,
@@ -286,6 +309,8 @@ func (request *providerPreparation) restorePlan(
 
 	rows, err := record.rows(request.Releases)
 	if err != nil {
+		slog.Error("providers.plan_record_invalid", "err", err)
+
 		return ctx, false, fmt.Errorf(
 			"regenerate the saved plan with configsctl tofu plan; its provider record is invalid: %w",
 			err,
@@ -314,14 +339,31 @@ func (request *providerPreparation) initialize(
 	current providerLockFile,
 	record providerPlanRecord,
 ) (context.Context, bool, error) {
+	if request.readonlyInit() {
+		if !current.exists {
+			return ctx, false, errReadonlyProviderLock
+		}
+
+		matches, err := sameProviderSelections(current.data, record.Lock)
+		if err != nil {
+			return ctx, false, err
+		}
+
+		if !matches {
+			return ctx, false, errReadonlyProviderLock
+		}
+
+		return ctx, true, request.Run(ctx, request.Args, request.Environment)
+	}
+
 	if err := writeProviderFile(lockPath, record.Lock); err != nil {
 		return ctx, false, err
 	}
 
-	explicit := tofuargs.Subcommand(request.Args) == "init"
+	explicit := tofuargs.Subcommand(request.Args) == tofuInit
 	args := request.Args
 	if !explicit {
-		args = providerVariableArguments([]string{"init", "-input=false", "-no-color"}, args)
+		args = providerVariableArguments([]string{tofuInit, "-input=false", "-no-color"}, args)
 		if record.path != "" {
 			args = append(args, "-lockfile=readonly")
 		}
@@ -336,14 +378,21 @@ func (request *providerPreparation) initialize(
 		return ctx, false, restoreProviderFile(
 			lockPath,
 			current,
-			errors.Join(
-				err,
-				errors.New("OpenTofu initialization did not produce a runtime provider lock"),
-			),
+			errors.Join(err, errProviderLockMissing),
 		)
 	}
 
+	if record.path != "" && !bytes.Equal(record.Lock, lock.data) {
+		return ctx, false, restoreProviderFile(lockPath, current, errProviderLockChanged)
+	}
+
 	record.Lock = lock.data
+	if record.bootstrap {
+		if err := record.removeUnusedReleases(); err != nil {
+			return ctx, false, restoreProviderFile(lockPath, current, err)
+		}
+	}
+
 	if _, err := record.rows(request.Releases); err != nil {
 		return ctx, false, restoreProviderFile(
 			lockPath,
@@ -361,23 +410,32 @@ func (request *providerPreparation) initialize(
 	return context.WithValue(ctx, providerPlanKey{}, record), explicit, nil
 }
 
+func (request *providerPreparation) readonlyInit() bool {
+	return tofuargs.Subcommand(request.Args) == tofuInit &&
+		providerOption(request.Args, "lockfile") == "readonly"
+}
+
 func (request *providerPreparation) mirrorLocations() (providersInstallOptions, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
+		slog.Error("providers.release_cache_location_failed", "err", err)
 		return providersInstallOptions{}, fmt.Errorf("find the provider release cache: %w", err)
 	}
 
 	base := filepath.Join(cache, "configsctl", "provider-releases")
 	mirror := filepath.Join(base, "mirror")
-	if request.Mirror != nil {
+	if request.Installed {
+		if err := requireExternalCache(base); err != nil {
+			return providersInstallOptions{}, err
+		}
+	} else if request.Mirror != nil {
 		if *request.Mirror == "" {
-			return providersInstallOptions{}, errors.New(
-				"tofu.provider_mirror must contain a directory path when declared",
-			)
+			return providersInstallOptions{}, errProviderMirrorEmpty
 		}
 
 		mirror, err = filepath.Abs(*request.Mirror)
 		if err != nil {
+			slog.Error("providers.release_mirror_location_failed", "err", err)
 			return providersInstallOptions{}, fmt.Errorf("resolve tofu.provider_mirror: %w", err)
 		}
 	}
@@ -387,6 +445,20 @@ func (request *providerPreparation) mirrorLocations() (providersInstallOptions, 
 		mirrorDir:  mirror,
 		archiveDir: filepath.Join(base, "archives"),
 	}, nil
+}
+
+func requireExternalCache(cache string) error {
+	root, err := os.Getwd()
+	if err != nil {
+		slog.Error("providers.installed_directory_failed", "err", err)
+		return fmt.Errorf("resolve the installed source directory: %w", err)
+	}
+
+	if relative, err := filepath.Rel(root, cache); err != nil || filepath.IsLocal(relative) {
+		return errInstalledProviderCache
+	}
+
+	return nil
 }
 
 func (request *providerPreparation) installReleases(
@@ -400,6 +472,7 @@ func (request *providerPreparation) installReleases(
 
 	if len(rows) != 0 {
 		if err := os.MkdirAll(filepath.Dir(options.archiveDir), providerDirectoryMode); err != nil {
+			slog.Error("providers.release_cache_create_failed", "err", err)
 			return "", fmt.Errorf("create the provider release cache: %w", err)
 		}
 
@@ -417,11 +490,31 @@ func (request *providerPreparation) configureMirror() error {
 		return err
 	}
 
-	configuration, err := CLIConfig(options.mirrorDir)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, errNoProviderSources) {
+	primary, err := readOptionalMirror(options.mirrorDir)
+	if err != nil {
+		return err
+	}
+
+	if request.Installed || request.Mirror == nil {
+		primary.sources = slices.DeleteFunc(
+			primary.sources,
+			func(source string) bool {
+				_, configured := request.Releases[source]
+				return !configured
+			},
+		)
+	}
+
+	secondary, err := request.installedMirror(primary)
+	if err != nil {
+		return err
+	}
+
+	if len(primary.sources)+len(secondary.sources) == 0 {
 		return nil
 	}
 
+	configuration, err := cacheMirrorConfiguration(primary, secondary)
 	if err != nil {
 		return err
 	}
@@ -430,4 +523,36 @@ func (request *providerPreparation) configureMirror() error {
 	request.Environment = providerInstallationEnvironment(request.Environment, configuration)
 
 	return nil
+}
+
+func (request *providerPreparation) installedMirror(
+	primary providerMirror,
+) (providerMirror, error) {
+	if !request.Installed || request.Mirror == nil {
+		return providerMirror{directory: "", sources: nil}, nil
+	}
+
+	if *request.Mirror == "" {
+		return providerMirror{}, errProviderMirrorEmpty
+	}
+
+	directory, err := filepath.Abs(*request.Mirror)
+	if err != nil {
+		slog.Error("providers.installed_mirror_location_failed", "err", err)
+		return providerMirror{}, fmt.Errorf("resolve the installed provider mirror: %w", err)
+	}
+
+	secondary, err := readOptionalMirror(directory)
+	if err != nil {
+		return providerMirror{}, err
+	}
+
+	secondary.sources = slices.DeleteFunc(
+		secondary.sources,
+		func(source string) bool {
+			return slices.Contains(primary.sources, source)
+		},
+	)
+
+	return secondary, nil
 }

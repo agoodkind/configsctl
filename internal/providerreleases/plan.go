@@ -1,13 +1,14 @@
 package providerreleases
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -17,16 +18,52 @@ import (
 
 type providerPlanKey struct{}
 
+var (
+	errMissingPlanLock       = errors.New("the provider record must contain a complete lock")
+	errDuplicatePlanProvider = errors.New("the provider record repeats the selected provider")
+	errInvalidPlanLockBlock  = errors.New("the provider record contains an invalid lock block")
+	errPlanLockVersion       = errors.New("the provider lock does not match the selected release")
+	errPlanLockRelease       = errors.New("the provider lock is missing a selected release")
+	errSavedPlanChanged      = errors.New(
+		"the saved plan changed after provider selection. Retry with the intended saved plan",
+	)
+	errPlanDigestMismatch = errors.New("the provider record belongs to a different saved plan")
+)
+
 type providerPlanRecord struct {
-	Releases []providerReleaseSelection `json:"releases"`
-	Lock     []byte                     `json:"lock"`
-	path     string
+	Releases   []providerReleaseSelection `json:"releases"`
+	Lock       []byte                     `json:"lock"`
+	PlanSHA256 string                     `json:"plan_sha256"`
+	path       string
+	bootstrap  bool
+}
+
+func (record *providerPlanRecord) removeUnusedReleases() error {
+	file, err := providerLockDocument(record.Lock)
+	if err != nil {
+		return err
+	}
+
+	selections := providerLockSelections(file)
+	record.Releases = slices.DeleteFunc(
+		record.Releases,
+		func(release providerReleaseSelection) bool {
+			_, selected := selections[release.Source]
+			return !selected
+		},
+	)
+
+	return nil
+}
+
+func providerPlanDigest(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), ".providers.json")
 }
 
 func providerPlanPath(plan string) (string, error) {
 	source, err := tofuplansource.Path(plan)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("locate the saved plan source record: %w", err)
 	}
 
 	return strings.TrimSuffix(source, ".json") + ".providers.json", nil
@@ -40,20 +77,20 @@ func loadProviderPlan(plan string) (providerPlanRecord, error) {
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return providerPlanRecord{}, err
+		return providerPlanRecord{}, fmt.Errorf("read the provider record: %w", err)
 	}
 
 	var record providerPlanRecord
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&record); err != nil {
-		return providerPlanRecord{}, err
+	if err := json.Unmarshal(data, &record); err != nil {
+		return providerPlanRecord{}, fmt.Errorf("decode the provider record: %w", err)
 	}
 
-	if decoder.More() || record.Lock == nil {
-		return providerPlanRecord{}, errors.New(
-			"the provider record must contain one complete lock",
-		)
+	if record.Lock == nil {
+		return providerPlanRecord{}, errMissingPlanLock
+	}
+
+	if record.PlanSHA256 != providerPlanDigest(path) {
+		return providerPlanRecord{}, errPlanDigestMismatch
 	}
 
 	record.path = path
@@ -97,7 +134,7 @@ func requireLockedProviderRows(
 	versions := make(map[string]string, len(rows))
 	for _, row := range rows {
 		if versions[row.source] != "" {
-			return fmt.Errorf("the selected provider rows repeat %s", row.source)
+			return fmt.Errorf("%s: %w", row.source, errDuplicatePlanProvider)
 		}
 
 		versions[row.source] = row.version
@@ -106,7 +143,7 @@ func requireLockedProviderRows(
 	for _, block := range file.Body().Blocks() {
 		labels := block.Labels()
 		if block.Type() != "provider" || len(labels) != 1 {
-			return errors.New("the provider record contains an invalid lock block")
+			return errInvalidPlanLockBlock
 		}
 
 		source := canonicalProviderSource(labels[0])
@@ -120,22 +157,21 @@ func requireLockedProviderRows(
 			strings.TrimSpace(string(attribute.Expr().BuildTokens(nil).Bytes())) != string(
 				hclwrite.TokensForValue(cty.StringVal(version)).Bytes(),
 			) {
-			return fmt.Errorf(
-				"the provider lock does not match the selected release for %s",
-				source,
-			)
+			return fmt.Errorf("%s: %w", source, errPlanLockVersion)
 		}
 
 		delete(versions, source)
 	}
 
 	if len(versions) != 0 {
-		return errors.New("the provider lock is missing a selected release")
+		return errPlanLockRelease
 	}
 
 	return nil
 }
 
+// RecordPlan saves the provider selection for a completed plan.
+// It stores the record beside the source record for the same plan bytes.
 func RecordPlan(ctx context.Context, plan string) error {
 	record, ok := ctx.Value(providerPlanKey{}).(providerPlanRecord)
 	if !ok {
@@ -147,18 +183,23 @@ func RecordPlan(ctx context.Context, plan string) error {
 		return err
 	}
 
+	record.PlanSHA256 = providerPlanDigest(path)
 	data, err := json.Marshal(record)
 	if err != nil {
+		slog.Error("providers.plan_record_encode_failed", "err", err)
 		return fmt.Errorf("encode saved plan provider selection: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), providerDirectoryMode); err != nil {
+		slog.Error("providers.plan_record_cache_failed", "path", path, "err", err)
 		return fmt.Errorf("create the saved plan provider cache: %w", err)
 	}
 
 	return writeProviderFile(path, data)
 }
 
+// RequirePlan checks that apply copied the plan used for provider selection.
+// Callers pass the private copy immediately before validating and applying it.
 func RequirePlan(ctx context.Context, plan string) error {
 	record, ok := ctx.Value(providerPlanKey{}).(providerPlanRecord)
 	if !ok || record.path == "" {
@@ -171,9 +212,7 @@ func RequirePlan(ctx context.Context, plan string) error {
 	}
 
 	if path != record.path {
-		return errors.New(
-			"the saved plan changed after provider selection; retry with the intended saved plan",
-		)
+		return errSavedPlanChanged
 	}
 
 	return nil

@@ -54,10 +54,12 @@ var (
 	pinRepositoryName = regexp.MustCompile(
 		`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`,
 	)
-	supportedKernels   = []string{"darwin", "linux"}
-	supportedMachines  = []string{"arm64", "amd64"}
-	errInstallStopped  = errors.New("provider installation stopped")
-	errPinRowMalformed = errors.New("pin row is invalid")
+	supportedKernels        = []string{"darwin", "linux"}
+	supportedMachines       = []string{"arm64", "amd64"}
+	errInstallStopped       = errors.New("provider installation stopped")
+	errPinRowMalformed      = errors.New("pin row is invalid")
+	errArchiveMemberType    = errors.New("archive must contain one regular provider executable")
+	errArchiveMemberMissing = errors.New("archive does not contain the provider executable")
 )
 
 // pinRow is one non-comment row of the pin file.
@@ -77,8 +79,11 @@ type providersInstallOptions struct {
 	archiveDir string
 }
 
-// InstallPinned runs the providers install subcommand. It reads no
-// vault value and does not read the vault password file.
+// InstallPinned installs the provider packages recorded in the pin file.
+//
+// It verifies each host archive before it publishes a provider package.
+//
+// For example, configsctl providers install installs the default pin file.
 func InstallPinned(args []string) error {
 	if len(args) == 0 || args[0] != "install" {
 		return errors.New(providersUsage)
@@ -278,6 +283,7 @@ func parsePinRow(fields []string) (pinRow, error) {
 		version:    fields[3],
 		platform:   fields[4],
 		sha256:     fields[5],
+		asset:      "",
 	}
 	// These values become path segments.
 	segments := strings.Split(row.source, "/")
@@ -468,7 +474,8 @@ func installProvider(
 		"target_path",
 		targetPath,
 	)
-	fmt.Printf(
+	fmt.Fprintf(
+		os.Stdout,
 		"%s one provider source_address=%s tag=%s target_path=%s\n",
 		action,
 		row.source,
@@ -504,9 +511,10 @@ func extractProviderCandidate(
 
 		if member != nil || !file.Mode().IsRegular() {
 			return "", "", fmt.Errorf(
-				"archive %s must contain one regular member named %s",
+				"%s member %s: %w",
 				archivePath,
 				memberName,
+				errArchiveMemberType,
 			)
 		}
 
@@ -515,9 +523,10 @@ func extractProviderCandidate(
 
 	if member == nil {
 		return "", "", fmt.Errorf(
-			"archive %s does not contain the member %s",
+			"%s member %s: %w",
 			archivePath,
 			memberName,
+			errArchiveMemberMissing,
 		)
 	}
 

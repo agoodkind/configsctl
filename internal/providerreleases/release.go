@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
@@ -14,6 +16,24 @@ import (
 	"time"
 
 	"goodkind.io/configsctl/internal/procgroup"
+)
+
+var (
+	errProviderAddress = errors.New(
+		"provider source must use a lowercase hostname/namespace/type address",
+	)
+	errProviderRepository = errors.New(
+		"provider repository must use the GitHub owner/name form",
+	)
+	errReleaseSelection    = errors.New("invalid release selection")
+	errReleaseAssetName    = errors.New("invalid release archive name")
+	errReleaseNotPublished = errors.New(
+		"repository has not published a release for the provider",
+	)
+	errReleaseAssetDigest = errors.New(
+		"release archive requires a valid GitHub SHA-256 digest",
+	)
+	errReleaseAssetUnavailable = errors.New("release has no archive for the current platform")
 )
 
 type githubProviderRelease struct {
@@ -38,6 +58,8 @@ type providerReleaseSelection struct {
 	ReleaseID   int64     `json:"release_id"`
 }
 
+// Validate checks the source addresses and GitHub repositories in provider_releases.
+// Each entry uses a fully qualified provider source and a GitHub owner/name.
 func Validate(releases map[string]string) error {
 	for _, source := range slices.Sorted(maps.Keys(releases)) {
 		parts := strings.Split(source, "/")
@@ -47,14 +69,15 @@ func Validate(releases map[string]string) error {
 				parts,
 				func(part string) bool { return !providerDirectoryName.MatchString(part) },
 			) {
-			return fmt.Errorf(
-				"tofu.provider_releases source %q must be a lowercase hostname/namespace/type",
-				source,
-			)
+			return fmt.Errorf("tofu.provider_releases source %q: %w", source, errProviderAddress)
 		}
 
 		if !pinRepositoryName.MatchString(releases[source]) {
-			return fmt.Errorf("tofu.provider_releases repository for %s must be owner/name", source)
+			return fmt.Errorf(
+				"tofu.provider_releases repository for %s: %w",
+				source,
+				errProviderRepository,
+			)
 		}
 	}
 
@@ -74,18 +97,20 @@ func (selection providerReleaseSelection) row(
 ) (pinRow, error) {
 	digest, hasPrefix := strings.CutPrefix(selection.Digest, "sha256:")
 	if repository, configured := releases[selection.Source]; !configured || repository != selection.Repository ||
-		selection.Platform != platform || selection.PublishedAt.Unix() <= 0 || selection.ReleaseID <= 0 ||
+		selection.Platform != platform || selection.PublishedAt.Unix() <= 0 ||
+		selection.ReleaseID <= 0 ||
 		!hasPrefix ||
 		!pinSHA256Pattern.MatchString(digest) {
-		return pinRow{}, fmt.Errorf("invalid release selection for %s", selection.Source)
+		return pinRow{}, fmt.Errorf("%s: %w", selection.Source, errReleaseSelection)
 	}
 
 	tarAsset, zipAsset := providerReleaseAssetNames(selection.Source, selection.Tag, platform)
 	if selection.Asset != tarAsset && selection.Asset != zipAsset {
 		return pinRow{}, fmt.Errorf(
-			"invalid release archive name %q for %s",
+			"%q for %s: %w",
 			selection.Asset,
 			selection.Source,
+			errReleaseAssetName,
 		)
 	}
 
@@ -112,7 +137,6 @@ func latestProviderRelease(
 	repository string,
 	platform string,
 ) (providerReleaseSelection, error) {
-	// #nosec G204 -- Repository uses the validated GitHub owner/name form.
 	command := exec.CommandContext(
 		ctx,
 		"gh",
@@ -134,6 +158,8 @@ func latestProviderRelease(
 
 	var pages [][]githubProviderRelease
 	if err := json.Unmarshal(output.Bytes(), &pages); err != nil {
+		slog.Error("providers.release_metadata_invalid", "repository", repository, "err", err)
+
 		return providerReleaseSelection{}, fmt.Errorf(
 			"decode GitHub releases for %s: %w",
 			repository,
@@ -158,11 +184,22 @@ func latestProviderRelease(
 
 	if newest.PublishedAt.IsZero() {
 		return providerReleaseSelection{}, fmt.Errorf(
-			"%s has not published a GitHub release for %s",
+			"%s for %s: %w",
 			repository,
 			source,
+			errReleaseNotPublished,
 		)
 	}
+
+	slog.Debug(
+		"providers.release_selected",
+		"repository",
+		repository,
+		"tag",
+		newest.Tag,
+		"id",
+		newest.ID,
+	)
 
 	return selectProviderArchive(source, repository, platform, newest)
 }
@@ -182,10 +219,11 @@ func selectProviderArchive(
 		digest, ok := strings.CutPrefix(asset.Digest, "sha256:")
 		if !ok || !pinSHA256Pattern.MatchString(digest) {
 			return providerReleaseSelection{}, fmt.Errorf(
-				"%s release %s archive %s requires a valid GitHub SHA-256 digest",
+				"%s release %s archive %s: %w",
 				repository,
 				release.Tag,
 				asset.Name,
+				errReleaseAssetDigest,
 			)
 		}
 
@@ -202,10 +240,11 @@ func selectProviderArchive(
 	}
 
 	return providerReleaseSelection{}, fmt.Errorf(
-		"%s release %s has no archive for %s; expected %s or %s",
+		"%s release %s on %s: %w. Expected %s or %s",
 		repository,
 		release.Tag,
 		platform,
+		errReleaseAssetUnavailable,
 		tarAsset,
 		zipAsset,
 	)

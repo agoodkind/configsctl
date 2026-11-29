@@ -3,6 +3,7 @@ package main_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"goodkind.io/configsctl/internal/providerreleases"
 )
 
 const (
@@ -191,6 +194,7 @@ func newReleaseCommandFixture(t *testing.T, withSeed bool) releaseCommandFixture
 		"-platform="+hostPlatformName(),
 		providerFixtureThird,
 	)
+	tofuCommand(t, root, "init", "-input=false", "-plugin-dir="+mirror)
 	lock := filepath.Join(root, ".terraform.lock.hcl")
 	seed := readReleaseFixture(t, lock)
 	if withSeed {
@@ -243,6 +247,7 @@ func readReleaseFixture(t *testing.T, path string) string {
 
 func (fixture releaseCommandFixture) command(t *testing.T, args ...string) commandResult {
 	t.Helper()
+
 	return runConfigsctlWithEnv(
 		t,
 		fixture.tree,
@@ -325,8 +330,18 @@ func TestTofuProviderReleasesRestoreTheSelectionOfASavedPlan(t *testing.T) {
 	planA := filepath.Join(fixture.directory, "a.tfplan")
 	requireSuccess(t, fixture.command(t, "plan", "-input=false", "-out="+planA), "plan A")
 	fixture.requireLock(t, providerFixtureVersionA)
-	older := providerFixtureRelease("v0.3.0", "2025-12-01T00:00:00Z", 33, false, "missing.tar.gz", "")
-	fixture.metadata(t, "[[{"+`"draft":true,"published_at":"2026-02-01T00:00:00Z"},`+older+","+a+"],["+b+"]]")
+	older := providerFixtureRelease(
+		"v0.3.0",
+		"2025-12-01T00:00:00Z",
+		33,
+		false,
+		"missing.tar.gz",
+		"",
+	)
+	fixture.metadata(
+		t,
+		"[[{"+`"draft":true,"published_at":"2026-02-01T00:00:00Z"},`+older+","+a+"],["+b+"]]",
+	)
 	planB := filepath.Join(fixture.directory, "b.tfplan")
 	requireSuccess(t, fixture.command(t, "plan", "-input=false", "-out="+planB), "plan B")
 	fixture.requireLock(t, providerFixtureVersionB)
@@ -352,20 +367,191 @@ func TestTofuProviderReleasesRequiresTheSavedPlanProviderRecord(t *testing.T) {
 	fixture.metadata(t, "[["+release+"]]")
 	plan := filepath.Join(fixture.directory, "saved.tfplan")
 	requireSuccess(t, fixture.command(t, "plan", "-input=false", "-out="+plan), "save plan")
-	cache := filepath.Join(fixture.tree.home, ".cache")
-	if runtime.GOOS == "darwin" {
-		cache = filepath.Join(fixture.tree.home, "Library", "Caches")
-	}
-	record := filepath.Join(cache, "configsctl", "plan-source", digestOf([]byte(readReleaseFixture(t, plan)))+".providers.json")
+	record := fixture.recordPath(t, plan)
 	valid := readReleaseFixture(t, record)
 	if err := os.Remove(record); err != nil {
 		t.Fatal(err)
 	}
-	requireFailure(t, fixture.command(t, "apply", "-input=false", plan), "provider record is unavailable or invalid")
+
+	requireFailure(
+		t,
+		fixture.command(t, "apply", "-input=false", plan),
+		"provider record is unavailable or invalid",
+	)
 	writeFixtureFile(t, record, strings.Replace(valid, "sha256:", "md5:", 1))
-	requireFailure(t, fixture.command(t, "apply", "-input=false", plan), "provider record is invalid")
+	requireFailure(
+		t,
+		fixture.command(t, "apply", "-input=false", plan),
+		"provider record is invalid",
+	)
+	newer := fixture.release(t, "v0.2.0", "2026-01-02T00:00:00Z", 32, false)
+	fixture.metadata(t, "[["+newer+"]]")
+	planB := filepath.Join(fixture.directory, "b.tfplan")
+	requireSuccess(t, fixture.command(t, "plan", "-input=false", "-out="+planB), "save newer plan")
+	writeFixtureFile(t, record, readReleaseFixture(t, fixture.recordPath(t, planB)))
+	requireFailure(
+		t,
+		fixture.command(t, "apply", "-input=false", plan),
+		"provider record belongs to a different saved plan",
+	)
 	requireNoFile(t, filepath.Join(fixture.root, ".terraform", "applied.lock"))
+	fixture.requireLock(t, providerFixtureVersionB)
+}
+
+func (fixture releaseCommandFixture) recordPath(t *testing.T, plan string) string {
+	t.Helper()
+	cache := filepath.Join(fixture.tree.home, ".cache")
+	if runtime.GOOS == "darwin" {
+		cache = filepath.Join(fixture.tree.home, "Library", "Caches")
+	}
+
+	digest := digestOf([]byte(readReleaseFixture(t, plan)))
+
+	return filepath.Join(cache, "configsctl", "plan-source", digest+".providers.json")
+}
+
+func TestTofuProviderReleasesPreservesRuntimeEntriesOutsideTheSeed(t *testing.T) {
+	fixture := newReleaseCommandFixture(t, false)
+	writeFixtureFile(
+		t,
+		filepath.Join(fixture.root, ".terraform.providers.hcl"),
+		"# Seed has no provider entries\n",
+	)
+	publishConfigsTree(t, fixture.tree)
+	release := fixture.release(t, "v0.1.0", "2026-01-01T00:00:00Z", 31, false)
+	fixture.metadata(t, "[["+release+"]]")
+	requireSuccess(t, fixture.command(t, "init", "-input=false"), "init with an incomplete seed")
 	fixture.requireLock(t, providerFixtureVersionA)
+}
+
+func TestTofuProviderReleasesKeepsReadonlyInitFromWritingTheLock(t *testing.T) {
+	fixture := newReleaseCommandFixture(t, false)
+	release := fixture.release(t, "v0.1.0", "2026-01-01T00:00:00Z", 31, false)
+	fixture.metadata(t, "[["+release+"]]")
+	args := []string{"init", "-input=false", "-lockfile=readonly"}
+	lockPath := filepath.Join(fixture.root, ".terraform.lock.hcl")
+	requireFailure(t, fixture.command(t, args...), "init would change the runtime provider lock")
+	if got := readReleaseFixture(t, lockPath); got != fixture.seed {
+		t.Fatalf("refused readonly init changed the lock:\n%s", got)
+	}
+
+	requireSuccess(t, fixture.command(t, "init", "-input=false"), "init")
+	before := readReleaseFixture(t, lockPath)
+	requireSuccess(t, fixture.command(t, args...), args...)
+	if after := readReleaseFixture(t, lockPath); after != before {
+		t.Fatalf("readonly init changed the lock:\n%s", after)
+	}
+}
+
+func TestTofuProviderReleasesReadsStateRequirements(t *testing.T) {
+	fixture := newReleaseCommandFixture(t, true)
+	if err := os.Remove(
+		filepath.Join(fixture.tree.workspaces, "shared", "provider.tofu"),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	publishConfigsTree(t, fixture.tree)
+	state := fmt.Sprintf(
+		`{"version":4,"terraform_version":"1.12.6","serial":1,"lineage":"state-only","outputs":{},"resources":[{"mode":"managed","type":"pveguest_guest","name":"orphan","provider":%q,"instances":[{"schema_version":0,"attributes":{"id":"orphan"}}]}]}`,
+		`provider["`+pveguestSource+`"]`,
+	)
+	writeFixtureFile(t, filepath.Join(fixture.root, "alpha.tfstate"), state)
+	release := fixture.release(t, "v0.1.0", "2026-01-01T00:00:00Z", 31, false)
+	fixture.metadata(t, "[["+release+"]]")
+	requireSuccess(t, fixture.command(t, "init", "-input=false"), "init with a state-only provider")
+	fixture.requireLock(t, providerFixtureVersionA)
+}
+
+func TestTofuProviderReleasesRespectsOverridesWithoutLoadingTheBackend(t *testing.T) {
+	fixture := newReleaseCommandFixture(t, true)
+	writeFixtureFile(
+		t,
+		filepath.Join(fixture.tree.workspaces, "shared", "provider_override.tofu"),
+		`terraform {
+  required_providers {
+    pveguest = { source = "tofu.example.test/vendor/other" }
+  }
+}
+`,
+	)
+	publishConfigsTree(t, fixture.tree)
+	args := []string{"init", "-backend=false", "-input=false"}
+	requireSuccess(t, fixture.command(t, args...), args...)
+	lock := readReleaseFixture(t, filepath.Join(fixture.root, ".terraform.lock.hcl"))
+	if strings.Contains(lock, pveguestSource) || !strings.Contains(lock, providerFixtureThird) {
+		t.Fatalf("backend-disabled init ignored the override:\n%s", lock)
+	}
+}
+
+func TestTofuProviderReleasesKeepsInstalledSourceFilesUnchanged(t *testing.T) {
+	fixture := newReleaseCommandFixture(t, true)
+	release := fixture.release(t, "v0.1.0", "2026-01-01T00:00:00Z", 31, false)
+	fixture.metadata(t, "[["+release+"]]")
+	t.Setenv("HOME", fixture.tree.home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(fixture.tree.home, ".cache"))
+	t.Setenv("PATH", fixture.path)
+	t.Setenv(providerFixtureVariable, fixture.directory)
+	t.Chdir(fixture.tree.root)
+	originalMirror := filepath.Join(fixture.tree.root, "tmp", "mirror")
+
+	for range 2 {
+		root := t.TempDir()
+		requirements := strings.Replace(
+			lockRootProviders,
+			"  required_providers {",
+			`  required_providers {
+    other = { source = "tofu.example.test/vendor/other", version = ">= 1.0.0" }`,
+			1,
+		)
+		writeFixtureFile(t, filepath.Join(root, "main.tf"), requirements)
+		writeFixtureFile(t, filepath.Join(root, ".terraform.providers.hcl"), fixture.seed)
+		run := func(ctx context.Context, args, environment []string) error {
+			command := exec.CommandContext(ctx, "tofu", args...)
+			command.Dir, command.Env = root, environment
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Logf("tofu %v: %s", args, output)
+			}
+
+			return err
+		}
+		_, prepared, err := providerreleases.Prepare(
+			t.Context(),
+			providerreleases.Request{
+				Releases:  map[string]string{pveguestSource: pveguestRepo},
+				Mirror:    &originalMirror,
+				Workspace: fixture.root,
+				Root:      root,
+				Args:      []string{"init", "-backend=false", "-input=false"},
+				Environment: append(
+					os.Environ(),
+					"TF_DATA_DIR="+filepath.Join(fixture.root, ".terraform"),
+				),
+				SavedPlan: "",
+				Installed: true,
+				Run:       run,
+			},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		prepared.Release()
+		if !prepared.Initialized {
+			t.Fatal("installed source did not initialize providers")
+		}
+
+		requireNoFile(t, filepath.Join(originalMirror, filepath.FromSlash(pveguestSource)))
+		requireNoFile(t, filepath.Join(fixture.root, ".terraform.lock.hcl"))
+	}
+
+	if got := readReleaseFixture(
+		t,
+		filepath.Join(fixture.root, ".terraform.providers.hcl"),
+	); got != fixture.seed {
+		t.Fatalf("installed seed changed:\n%s", got)
+	}
 }
 
 func TestTofuProviderReleasesRefusesATrackedRuntimeLock(t *testing.T) {
@@ -374,7 +560,10 @@ func TestTofuProviderReleasesRefusesATrackedRuntimeLock(t *testing.T) {
 	publishConfigsTree(t, fixture.tree)
 	result := fixture.command(t, "init", "-input=false")
 	requireFailure(t, result, "remove the tracked .terraform.lock.hcl")
-	if lock := readReleaseFixture(t, filepath.Join(fixture.root, ".terraform.lock.hcl")); lock != fixture.seed {
+	if lock := readReleaseFixture(
+		t,
+		filepath.Join(fixture.root, ".terraform.lock.hcl"),
+	); lock != fixture.seed {
 		t.Fatalf("refused init changed the tracked lock: %s", lock)
 	}
 }
