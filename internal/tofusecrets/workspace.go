@@ -15,8 +15,6 @@ const tofuVariablePrefix = "TF_VAR_"
 //
 // Environment mode passes the configured variables. The legacy mode exports
 // vault keys that match declared variables or start with the configured prefix.
-//
-//	assignments, err := inputs.ReadAssignments(names, prefix, file, passwordFile)
 func (input *Environment) ReadAssignments(
 	names []string,
 	prefix string,
