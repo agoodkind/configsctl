@@ -84,7 +84,13 @@ func migrationSecretSnapshots(
 			return nil, nil, err
 		}
 
-		path := filepath.Join(configuration, defaultVaultFile)
+		path, err := filepath.EvalSymlinks(filepath.Join(configuration, defaultVaultFile))
+		if err != nil {
+			slog.Error("migration.secrets.path_failed", "configuration", configuration, "err", err)
+
+			return nil, nil, fmt.Errorf("resolve reviewed secret manifest path: %w", err)
+		}
+
 		if _, loaded := snapshots[path]; loaded {
 			continue
 		}
