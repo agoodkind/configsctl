@@ -80,12 +80,22 @@ func runStateMigration(env cmdEnv, args []string) error {
 		return fmt.Errorf("validate the reviewed migration manifest: %w", err)
 	}
 
+	return runReviewedMigration(ctx, manifest, directory, serviceToken, parsed)
+}
+
+func executeReviewedMigration(
+	ctx context.Context,
+	manifest statemigration.Manifest,
+	directory string,
+	serviceToken string,
+	parsed migrationArguments,
+) error {
 	engine, workspacesDirectory, err := bindMigrationEngine(
 		ctx,
 		manifest,
 		directory,
 		serviceToken,
-		action,
+		parsed.Action,
 	)
 	if err != nil {
 		return err
@@ -97,7 +107,7 @@ func runStateMigration(env cmdEnv, args []string) error {
 		engine,
 		workspacesDirectory,
 		serviceToken,
-		action,
+		parsed.Action,
 	); err != nil {
 		return err
 	}
@@ -105,7 +115,7 @@ func runStateMigration(env cmdEnv, args []string) error {
 	fmt.Fprintf(
 		os.Stdout,
 		"State migration %s completed. Private verification records: %s\n",
-		action,
+		parsed.Action,
 		directory,
 	)
 

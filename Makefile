@@ -16,6 +16,9 @@ VPKG   := goodkind.io/configsctl/internal/version
 CODESIGN_ENTITLEMENTS := entitlements.plist
 RELEASE_ENTITLEMENTS := $(CODESIGN_ENTITLEMENTS)
 
+# Service account authentication uses WebAssembly; only desktop authentication needs cgo.
+GO_MK_CGO_OPTIONAL := github.com/1password/onepassword-sdk-go/internal
+
 # Encrypted state integration tests can exceed ten minutes on CI runners.
 GO_TEST_TARGETS := -timeout=30m ./...
 

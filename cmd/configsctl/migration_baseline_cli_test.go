@@ -36,7 +36,7 @@ func configurePendingMigration(t *testing.T, migration *cliMigration, cutover st
 		t,
 		original,
 		"workspaces/legacy/main.tf",
-		"ansible",
+		"secrets.json",
 	)
 	if cutover == "destination.tf" {
 		migration.writeManifest(t)

@@ -36,13 +36,14 @@ const (
 
 // Run dispatches command arguments.
 //
-// The executable supplies its complete argument slice and logs returned errors.
+// Supply the complete process argument slice and log returned errors.
 //
 // Example:
 //
 //	Run(os.Args)
 func Run(args []string) error {
 	_, err := cli.Run[*exitCodeError](args, run)
+	err = redactCommandError(err, tokenPatterns())
 	if err != nil {
 		slog.Error("configsctl.command.failed", "err", err)
 		return fmt.Errorf("configsctl command: %w", err)
@@ -98,15 +99,18 @@ func runVersion(_ cmdEnv, _ []string) error {
 }
 
 func run(args []string) error {
-	if token := os.Getenv(vault.ServiceAccountEnvironment); token != "" {
-		restore, err := installRedaction([]redact.Pattern{
-			{Value: []byte(token), Label: vault.ServiceAccountEnvironment},
-		})
-		if err != nil {
-			return err
-		}
-		defer restore()
+	patterns := tokenPatterns()
+	err := runCommand(args, &patterns)
+
+	return redactCommandError(err, patterns)
+}
+
+func runCommand(args []string, finalPatterns *[]redact.Pattern) error {
+	restoreToken, err := installRedaction(*finalPatterns)
+	if err != nil {
+		return err
 	}
+	defer restoreToken()
 
 	if len(args) == 0 {
 		return errors.New("usage: configsctl <command>")
@@ -163,6 +167,10 @@ func run(args []string) error {
 	}
 
 	patterns, snapshot, loadErr := loadSecretPatterns()
+	if snapshot != nil {
+		*finalPatterns = append(*finalPatterns, snapshot.Patterns()...)
+	}
+
 	if loadErr != nil {
 		var short *shortSecretError
 		isShort := errors.As(loadErr, &short)

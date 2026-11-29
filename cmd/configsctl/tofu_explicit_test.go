@@ -108,8 +108,7 @@ func newFixtureWithTree(
 	args := tofuArgs(explicitWorkspace, "init", "-input=false")
 	requireSuccess(t, runConfigsctl(t, tree, args...), args...)
 	writeFixtureFile(t, filepath.Join(tree.root, settingsName), settings)
-	// The vault file stays under ansible/inventory/group_vars, which the Go vault
-	// reader needs. The tree has neither an Ansible configuration nor a host inventory.
+	// Secret references use secrets.json without an Ansible host inventory.
 	for _, name := range []string{
 		filepath.Join("ansible", "ansible.cfg"),
 		filepath.Join("ansible", "inventory", "hosts.yml"),
@@ -425,6 +424,7 @@ func requireOnlyRequestVariables(t *testing.T, path string) {
 		"TMPDIR",
 		"TF_IN_AUTOMATION",
 		"TF_VAR_prefixed",
+		"OP_SERVICE_ACCOUNT_TOKEN",
 		"LANG",
 		"PWD",
 		"SHLVL",

@@ -49,7 +49,7 @@ func fixtureGit(t *testing.T, tree configsTree, args ...string) string {
 	command.Dir = tree.root
 	output, err := command.CombinedOutput()
 	if err != nil {
-		t.Fatalf("the temporary Git fixture failed: %v", err)
+		t.Fatalf("the temporary Git fixture failed: %v\n%s", err, output)
 	}
 
 	return strings.TrimSpace(string(output))
