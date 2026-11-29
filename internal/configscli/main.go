@@ -36,20 +36,15 @@ const (
 
 // Run dispatches command arguments.
 //
-// Supply the complete process argument slice and log returned errors.
+// Supply the complete process argument slice. Callers log sanitized returned
+// errors and select an exit status.
 //
 // Example:
 //
 //	Run(os.Args)
 func Run(args []string) error {
 	_, err := cli.Run[*exitCodeError](args, run)
-	err = redactCommandError(err, tokenPatterns())
-	if err != nil {
-		slog.Error("configsctl.command.failed", "err", err)
-		return fmt.Errorf("configsctl command: %w", err)
-	}
-
-	return nil
+	return redactCommandError(err, tokenPatterns())
 }
 
 // ExitCode returns a child process status or the general failure status.
