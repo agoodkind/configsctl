@@ -12,7 +12,7 @@ import (
 
 	"goodkind.io/configsctl/internal/redact"
 	"goodkind.io/configsctl/internal/tofuargs"
-	"goodkind.io/configsctl/internal/vault"
+	"goodkind.io/configsctl/internal/tofusecrets"
 )
 
 const (
@@ -68,8 +68,9 @@ func prepareMutationCredential(
 	workspace string,
 	environment []string,
 	serviceToken string,
+	runtimeSecrets *tofusecrets.Environment,
 ) ([]string, []redact.Pattern, error) {
-	password, err := vault.SecretContext(
+	password, err := runtimeSecrets.ReadCredential(
 		ctx,
 		credential.Dell.RotatorPasswordKey,
 		defaultVaultFile,

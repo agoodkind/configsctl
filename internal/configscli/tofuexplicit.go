@@ -490,6 +490,7 @@ func prepareExplicitCredential(
 		request.workspaceDir,
 		request.env,
 		serviceToken,
+		settings.runtimeSecrets,
 	)
 	if err != nil {
 		release()

@@ -22,6 +22,7 @@ import (
 	"goodkind.io/configsctl/internal/redact"
 	"goodkind.io/configsctl/internal/tofuargs"
 	"goodkind.io/configsctl/internal/tofurun"
+	"goodkind.io/configsctl/internal/tofusecrets"
 	"goodkind.io/configsctl/internal/vault"
 	"goodkind.io/configsctl/internal/version"
 )
@@ -67,8 +68,9 @@ func ExitCode(err error) int {
 // secret patterns to build a redactor over its own log file, which sits outside
 // the stdout and stderr redactors installed for the process.
 type cmdEnv struct {
-	secrets  []redact.Pattern
-	snapshot *vault.Snapshot
+	secrets        []redact.Pattern
+	snapshot       *vault.Snapshot
+	runtimeSecrets *tofusecrets.Environment
 }
 
 // handlers dispatches a subcommand name to its implementation.
@@ -123,7 +125,7 @@ func runCommand(args []string, finalPatterns *[]redact.Pattern) error {
 			func(ctx context.Context, directory string, arguments, environment []string) error {
 				return executeTofu(
 					ctx,
-					cmdEnv{secrets: nil, snapshot: nil},
+					cmdEnv{secrets: nil, snapshot: nil, runtimeSecrets: nil},
 					directory,
 					arguments,
 					arguments,
@@ -159,10 +161,41 @@ func runCommand(args []string, finalPatterns *[]redact.Pattern) error {
 	if command == "version" || command == commandLint || command == commandLock ||
 		command == "gate" ||
 		command == "gate-finish" {
-		return handler(cmdEnv{secrets: nil, snapshot: nil}, args[1:])
+		return handler(cmdEnv{secrets: nil, snapshot: nil, runtimeSecrets: nil}, args[1:])
 	}
 
-	patterns, snapshot, loadErr := loadSecretPatterns()
+	env, err := loadCommandSecrets(command, finalPatterns)
+	if err != nil {
+		return err
+	}
+
+	restore, err := installRedaction(env.secrets)
+	if err != nil {
+		return err
+	}
+	defer restore()
+
+	return handler(env, args[1:])
+}
+
+func loadCommandSecrets(command string, finalPatterns *[]redact.Pattern) (cmdEnv, error) {
+	var env cmdEnv
+	runtimeSecrets, err := tofusecrets.ReadEnvironment(command)
+	if err != nil {
+		slog.Error("OpenTofu secret input selection failed", "err", err)
+		return env, fmt.Errorf("select OpenTofu secret inputs: %w", err)
+	}
+
+	var patterns []redact.Pattern
+	var snapshot *vault.Snapshot
+	var loadErr error
+	if runtimeSecrets != nil {
+		patterns = runtimeSecrets.Patterns()
+		*finalPatterns = append(*finalPatterns, patterns...)
+	} else {
+		patterns, snapshot, loadErr = loadSecretPatterns()
+	}
+
 	if snapshot != nil {
 		*finalPatterns = append(*finalPatterns, snapshot.Patterns()...)
 	}
@@ -186,19 +219,15 @@ func runCommand(args []string, finalPatterns *[]redact.Pattern) error {
 				redact.MinLen,
 			)
 
-			return short
+			return env, short
 		default:
-			return loadErr
+			return env, loadErr
 		}
 	}
 
-	restore, err := installRedaction(patterns)
-	if err != nil {
-		return err
-	}
-	defer restore()
+	env = cmdEnv{secrets: patterns, snapshot: snapshot, runtimeSecrets: runtimeSecrets}
 
-	return handler(cmdEnv{secrets: patterns, snapshot: snapshot}, args[1:])
+	return env, nil
 }
 
 func runLint(_ cmdEnv, paths []string) error {
@@ -399,7 +428,7 @@ func runTofu(env cmdEnv, args []string) error {
 		return errors.New(tofuUsage)
 	}
 
-	ctx, cleanupSource, err := prepareInstalledTofuSource(ctx)
+	ctx, cleanupSource, err := prepareInstalledTofuSource(ctx, env.runtimeSecrets == nil)
 	if err != nil {
 		return err
 	}
@@ -409,12 +438,16 @@ func runTofu(env cmdEnv, args []string) error {
 }
 
 func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
-	serviceToken, err := serviceAccountToken()
-	if err != nil {
-		return err
+	var serviceToken string
+	if env.runtimeSecrets == nil {
+		var err error
+		serviceToken, err = serviceAccountToken()
+		if err != nil {
+			return err
+		}
 	}
 
-	loaded, workspaceDir, tofuArgs, err := loadTofuWorkspace(ctx, args)
+	loaded, workspaceDir, tofuArgs, err := loadTofuWorkspace(ctx, args, env.runtimeSecrets)
 	if err != nil {
 		return err
 	}
@@ -587,7 +620,7 @@ func runReadOnlyTofu(
 	}
 
 	if usesCredential {
-		rotatorPassword, err := vault.SecretContext(
+		rotatorPassword, err := settings.runtimeSecrets.ReadCredential(
 			ctx,
 			credential.Dell.RotatorPasswordKey,
 			defaultVaultFile,

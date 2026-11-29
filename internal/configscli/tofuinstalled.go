@@ -71,7 +71,11 @@ func readInstalledTofuSource(
 	return output.Bytes(), nil
 }
 
-func prepareInstalledTofuSource(ctx context.Context) (context.Context, func(), error) {
+func prepareInstalledTofuSource(ctx context.Context, requireManifest bool) (
+	context.Context,
+	func(),
+	error,
+) {
 	settingsBytes, err := os.ReadFile(settingsFile)
 	if err != nil {
 		slog.Error("tofu.source.settings_failed", "err", err)
@@ -112,7 +116,11 @@ func prepareInstalledTofuSource(ctx context.Context) (context.Context, func(), e
 		return ctx, nil, fmt.Errorf("read the installed working directory: %w", err)
 	}
 
-	required := []string{settingsFile, defaultVaultFile}
+	required := []string{settingsFile}
+	if requireManifest {
+		required = append(required, defaultVaultFile)
+	}
+
 	verified, err := installedsource.Verify(settings, current, data, trees, required)
 	if err != nil {
 		return ctx, nil, fmt.Errorf("verify installed OpenTofu inputs: %w", err)
