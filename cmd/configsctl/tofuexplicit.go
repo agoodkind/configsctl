@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"goodkind.io/configsctl/hostlock"
+	"goodkind.io/configsctl/internal/providerreleases"
 	"goodkind.io/configsctl/internal/redact"
 	"goodkind.io/configsctl/internal/tofuargs"
 	"goodkind.io/configsctl/internal/tofulock"
@@ -385,6 +386,10 @@ func prepareMutationPlan(
 			return false, err
 		}
 
+		if err := providerreleases.RequirePlan(ctx, runner.planPath); err != nil {
+			return false, err
+		}
+
 		return false, requireTofuPlanSource(ctx, request.workspaceDir, runner.planPath)
 	}
 
@@ -635,8 +640,13 @@ func newExplicitRunner(
 	passwordFile string,
 ) (explicitRunner, func(), error) {
 	var runner explicitRunner
+	invocation := settings
+	if len(settings.ProviderReleases) != 0 && settings.providerConfig == "" {
+		invocation.ProviderMirror = nil
+	}
+
 	assignments, err := tofuSecretEnv(
-		settings,
+		invocation,
 		request.workspaceDir,
 		defaultVaultFile,
 		passwordFile,
@@ -836,7 +846,9 @@ func prepareNativeDataDirectory(
 		return "", fmt.Errorf("resolve the native OpenTofu data directory: %w", err)
 	}
 
-	if tofuargs.Subcommand(args) == "init" && !tofuCommandHelp(args) {
+	if (tofuargs.Subcommand(args) == "init" ||
+		(len(settings.ProviderReleases) > 0 && providerreleases.ChangesLock(args))) &&
+		!tofuCommandHelp(args) {
 		if err := os.MkdirAll(directory, explicitDirectoryMode); err != nil {
 			slog.Error("tofu.native.data_directory_failed", "directory", directory, "err", err)
 			return "", fmt.Errorf("create the native OpenTofu data directory: %w", err)

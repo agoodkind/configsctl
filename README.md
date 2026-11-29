@@ -57,6 +57,41 @@ generated username and password. When the configuration does not set
 native CLI configuration variables from the process. The explicit lock path
 passes only the variables listed in the Declare lock endpoints section.
 
+### Select providers from GitHub releases
+
+Map each provider source to its GitHub repository in `tofu.provider_releases`.
+Use the full `hostname/namespace/type` address and the GitHub `owner/repository`
+name.
+
+```yaml
+tofu:
+  provider_releases:
+    tofu.home.arpa/agoodkind/pveguest: agoodkind/terraform-provider-pveguest
+    registry.opentofu.org/agoodkind/opadmin: agoodkind/onepassword-admin
+```
+
+`init`, `plan`, and direct `apply` select the most recently published release
+for each mapped provider that the workspace or its modules require. This
+includes published prereleases. The selected release must provide a host
+archive and a GitHub SHA-256 digest. configsctl uses authenticated `gh` to read
+release metadata and download missing archives. It installs each verified
+archive with the mirror version `0.<publication Unix seconds>.<release ID>`.
+Provider version constraints must accept that version.
+
+Commit a workspace's third-party provider lock entries in
+`.terraform.providers.hcl`. Remove `.terraform.lock.hcl` from Git and add it to
+`.gitignore`. configsctl reads the committed seed when preparing a runtime
+lock. When a workspace lacks a seed, configsctl keeps third-party selections
+from the existing runtime lock. OpenTofu initializes with those selections
+before planning or applying. An explicit `init` accepts its usual backend
+options. The provider installer continues to support exact pins in workspaces
+that omit `tofu.provider_releases`.
+
+A saved-plan apply restores the selected archives and runtime lock from the
+local user cache. It uses the plan's exact bytes to find that record.
+Regenerate the plan if its provider record is missing or invalid. Plain `show`
+uses the available installation without requesting release metadata.
+
 To run OpenTofu in a nested workspace, pass its selector as the first argument:
 
 ```sh

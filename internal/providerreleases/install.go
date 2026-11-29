@@ -1,7 +1,8 @@
-package main
+package providerreleases
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -25,6 +26,8 @@ import (
 
 	"goodkind.io/configsctl/internal/procgroup"
 )
+
+var printableArgument = regexp.MustCompile(`^[\x20-\x7E]+$`)
 
 const providersUsage = "usage: configsctl providers install [<pin_file> <mirror_dir> <archive_dir>]"
 
@@ -65,6 +68,7 @@ type pinRow struct {
 	version    string
 	platform   string
 	sha256     string
+	asset      string
 }
 
 type providersInstallOptions struct {
@@ -73,9 +77,9 @@ type providersInstallOptions struct {
 	archiveDir string
 }
 
-// runProviders runs the providers subcommands. providers install reads no
+// InstallPinned runs the providers install subcommand. It reads no
 // vault value and does not read the vault password file.
-func runProviders(args []string) error {
+func InstallPinned(args []string) error {
 	if len(args) == 0 || args[0] != "install" {
 		return errors.New(providersUsage)
 	}
@@ -143,6 +147,16 @@ func installProviders(ctx context.Context, options providersInstallOptions) erro
 		return err
 	}
 
+	rows = slices.DeleteFunc(rows, func(row pinRow) bool { return row.platform != platform })
+
+	return installProviderRows(ctx, options, rows)
+}
+
+func installProviderRows(
+	ctx context.Context,
+	options providersInstallOptions,
+	rows []pinRow,
+) error {
 	mirror, err := filepath.Abs(options.mirrorDir)
 	if err != nil {
 		return providerInstallError("resolve the mirror directory", options.mirrorDir, err)
@@ -187,10 +201,6 @@ func installProviders(ctx context.Context, options providersInstallOptions) erro
 	defer removeRunDirectory(cacheRunDir)
 
 	for _, row := range rows {
-		if row.platform != platform {
-			continue
-		}
-
 		if ctx.Err() != nil {
 			return stoppedError(ctx)
 		}
@@ -398,6 +408,11 @@ func installProvider(
 	binaryName := "terraform-provider-" + path.Base(row.source)
 	assetName := binaryName + "_" + row.platform + ".tar.gz"
 	releaseDir := filepath.Join(archiveDir, binaryName, row.tag)
+	if row.asset != "" {
+		assetName = row.asset
+		releaseDir = filepath.Join(archiveDir, "github", row.repository, row.version)
+	}
+
 	archivePath := filepath.Join(releaseDir, assetName)
 	targetDir := filepath.Join(mirror, filepath.FromSlash(row.source), row.version, row.platform)
 	targetPath := filepath.Join(targetDir, binaryName+"_v"+row.version)
@@ -416,7 +431,7 @@ func installProvider(
 
 	// OpenTofu links initialized roots to the mirror. Replacing a binary changes
 	// the executable those roots run and breaks their lockfile checksums.
-	candidate, memberDigest, err := extractCandidate(archivePath, binaryName, row.version, runDir)
+	candidate, memberDigest, err := extractProviderCandidate(archivePath, binaryName, row, runDir)
 	if err != nil {
 		return err
 	}
@@ -462,6 +477,57 @@ func installProvider(
 	)
 
 	return nil
+}
+
+func extractProviderCandidate(
+	archivePath string,
+	binaryName string,
+	row pinRow,
+	runDir string,
+) (string, string, error) {
+	if !strings.HasSuffix(row.asset, ".zip") {
+		return extractCandidate(archivePath, binaryName, row.version, runDir)
+	}
+
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return "", "", providerInstallError("read the zip archive", archivePath, err)
+	}
+	defer archive.Close()
+	memberName := binaryName + "_v" + strings.TrimPrefix(row.tag, "v")
+	var member *zip.File
+
+	for _, file := range archive.File {
+		if file.Name != memberName {
+			continue
+		}
+
+		if member != nil || !file.Mode().IsRegular() {
+			return "", "", fmt.Errorf(
+				"archive %s must contain one regular member named %s",
+				archivePath,
+				memberName,
+			)
+		}
+
+		member = file
+	}
+
+	if member == nil {
+		return "", "", fmt.Errorf(
+			"archive %s does not contain the member %s",
+			archivePath,
+			memberName,
+		)
+	}
+
+	reader, err := member.Open()
+	if err != nil {
+		return "", "", providerInstallError("read the archive member", memberName, err)
+	}
+	defer reader.Close()
+
+	return writeCandidate(reader, runDir, binaryName+"_v"+row.version)
 }
 
 // ensureArchive downloads the release asset when the archive cache lacks it.
@@ -513,7 +579,8 @@ func downloadArchive(
 			)
 		}
 	}()
-	downloadArgs, err := sanitizeTofuArgs([]string{
+
+	downloadArgs := []string{
 		"release",
 		"download",
 		row.tag,
@@ -523,9 +590,11 @@ func downloadArchive(
 		assetName,
 		"--dir",
 		partialDir,
-	})
-	if err != nil {
-		return providerInstallError("validate the gh arguments for", assetName, err)
+	}
+	for _, argument := range downloadArgs {
+		if !printableArgument.MatchString(argument) {
+			return fmt.Errorf("invalid gh download argument %q: %w", argument, errPinRowMalformed)
+		}
 	}
 
 	command := exec.CommandContext(ctx, "gh", downloadArgs...)

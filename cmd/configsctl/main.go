@@ -19,6 +19,7 @@ import (
 	"goodkind.io/configsctl/internal/cli"
 	"goodkind.io/configsctl/internal/entry"
 	"goodkind.io/configsctl/internal/lint"
+	"goodkind.io/configsctl/internal/providerreleases"
 	"goodkind.io/configsctl/internal/redact"
 	"goodkind.io/configsctl/internal/tofuargs"
 	"goodkind.io/configsctl/internal/tofurun"
@@ -106,7 +107,7 @@ func run(args []string) error {
 	}
 
 	if command == "providers" {
-		return runProviders(args[1:])
+		return providerreleases.InstallPinned(args[1:])
 	}
 
 	handler, ok := handlers[command]
@@ -401,6 +402,38 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 		return err
 	}
 
+	savedPlan := savedPlanCandidate(safeArgs)
+	if savedPlan != "" {
+		savedPlan = workspacePath(workspaceDir, savedPlan)
+	}
+
+	prepared, err := providerreleases.Prepare(
+		ctx,
+		providerreleases.Request{
+			Releases:    loaded.Tofu.ProviderReleases,
+			Mirror:      loaded.Tofu.ProviderMirror,
+			Workspace:   workspaceDir,
+			Root:        sourceExecutionPath(ctx, workspaceDir),
+			Args:        safeArgs,
+			Environment: childEnv,
+			SavedPlan:   savedPlan,
+			Installed:   installedSourceFrom(ctx) != nil,
+			Run: func(ctx context.Context, args, environment []string) error {
+				return executeTofu(ctx, env, workspaceDir, args, args, environment)
+			},
+		},
+	)
+	if err != nil {
+		return err
+	}
+	defer prepared.Release()
+	if prepared.Initialized {
+		return nil
+	}
+
+	ctx, childEnv = prepared.Context, prepared.Environment
+	loaded.Tofu.providerConfig = prepared.Configuration
+
 	if usesCredential {
 		if err := requireInstalledModuleCache(
 			ctx,
@@ -521,6 +554,13 @@ func executeTofu(
 			source,
 		); err != nil {
 			return err
+		}
+
+		if err := providerreleases.RecordPlan(
+			ctx,
+			workspacePath(workspaceDir, planPath),
+		); err != nil {
+			return fmt.Errorf("record the saved OpenTofu plan providers: %w", err)
 		}
 	}
 

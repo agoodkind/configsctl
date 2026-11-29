@@ -1,4 +1,4 @@
-package main
+package providerreleases
 
 import (
 	"bytes"
@@ -30,12 +30,16 @@ var providerConfigTemplate string
 
 var providerDirectoryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+var errNoProviderSources = errors.New(
+	"provider mirror does not contain any source directories; run the provider installer",
+)
+
 type providerTemplateData struct {
 	Mirror  cty.Value
 	Sources cty.Value
 }
 
-func resolveProviderMirror(settingsPath, mirror string) (string, error) {
+func ResolveMirror(settingsPath, mirror string) (string, error) {
 	if mirror == "" {
 		return "", errors.New("tofu.provider_mirror must contain a directory path when declared")
 	}
@@ -68,7 +72,7 @@ func resolveProviderMirror(settingsPath, mirror string) (string, error) {
 	return absolute, nil
 }
 
-func tofuProviderConfig(mirror string) (string, error) {
+func CLIConfig(mirror string) (string, error) {
 	sources, err := providerMirrorSources(mirror)
 	if err != nil {
 		slog.Error("provider mirror discovery failed", "path", mirror, "err", err)
@@ -159,10 +163,7 @@ func providerMirrorSources(mirror string) ([]string, error) {
 	}
 
 	if len(paths) == 0 {
-		return nil, fmt.Errorf(
-			"provider mirror %s does not contain any source directories; run the provider installer",
-			mirror,
-		)
+		return nil, fmt.Errorf("%s: %w", mirror, errNoProviderSources)
 	}
 
 	for index, path := range paths {
