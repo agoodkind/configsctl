@@ -49,6 +49,9 @@ type sourceBlock struct {
 	native *hclsyntax.Block
 }
 type module struct {
+	snapshot      *snapshot
+	directory     string
+	locals        map[string]hcl.Expression
 	backend       *sourceBlock
 	encryption    *sourceBlock
 	stateVariable *sourceBlock
@@ -162,6 +165,7 @@ func (s *snapshot) workspaceDir(ctx context.Context) (string, error) {
 var (
 	topSchema = hcl.BodySchema{
 		Blocks: []hcl.BlockHeaderSchema{
+			{Type: "locals"},
 			{Type: string(terraformBlock)},
 			{Type: string(moduleBlock), LabelNames: []string{"name"}},
 			{Type: string(removedBlock)},
@@ -181,7 +185,13 @@ func (s *snapshot) load(ctx context.Context, dir string) (*module, error) {
 		return configuration, nil
 	}
 
-	configuration := &module{removed: map[string]bool{}, calls: map[string]string{}}
+	configuration := &module{
+		snapshot:  s,
+		directory: dir,
+		locals:    map[string]hcl.Expression{},
+		removed:   map[string]bool{},
+		calls:     map[string]string{},
+	}
 	entries := s.files[dir]
 	names := map[string]bool{}
 
@@ -248,6 +258,8 @@ func (configuration *module) parse(name string, data []byte) error {
 
 func (configuration *module) parseBlock(parent hcl.Body, block *hcl.Block, data []byte) error {
 	switch blockKind(block.Type) {
+	case "locals":
+		return configuration.parseLocals(block)
 	case moduleBlock:
 		expr, err := required(block, "source")
 		if err != nil {
@@ -310,6 +322,23 @@ func (configuration *module) parseBlock(parent hcl.Body, block *hcl.Block, data 
 	return nil
 }
 
+func (configuration *module) parseLocals(block *hcl.Block) error {
+	attributes, diagnostics := block.Body.JustAttributes()
+	if diagnostics.HasErrors() {
+		return errBlockSchema
+	}
+
+	for name, attribute := range attributes {
+		if _, exists := configuration.locals[name]; exists {
+			return errDuplicateLocal
+		}
+
+		configuration.locals[name] = attribute.Expr
+	}
+
+	return nil
+}
+
 func selectBlock(parent hcl.Body, block *hcl.Block, data []byte) *sourceBlock {
 	selected := &sourceBlock{block: block, data: data}
 	if body, ok := parent.(*hclsyntax.Body); ok {
@@ -358,4 +387,5 @@ var (
 		"duplicate or overridden backend or encryption configuration",
 	)
 	errRequiredAttribute = errors.New("missing required attribute")
+	errDuplicateLocal    = errors.New("duplicate local value")
 )
