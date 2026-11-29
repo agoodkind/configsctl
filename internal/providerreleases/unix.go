@@ -37,6 +37,7 @@ func leaseProviderWorkspace(workspace string) (func(), error) {
 	directory, err := os.Open(workspace)
 	if err != nil {
 		slog.Error("providers.lease_open_failed", "workspace", workspace, "err", err)
+
 		return nil, fmt.Errorf(
 			"open workspace %s for provider lock coordination: %w",
 			workspace,

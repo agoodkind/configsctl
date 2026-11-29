@@ -16,15 +16,16 @@ import (
 
 // Request supplies the verified configuration root and its OpenTofu invocation.
 type Request struct {
-	Releases    map[string]string
-	Mirror      *string
-	Workspace   string
-	Root        string
-	Args        []string
-	Environment []string
-	SavedPlan   string
-	Installed   bool
-	Run         func(context.Context, []string, []string) error
+	Releases     map[string]string
+	Mirror       *string
+	Workspace    string
+	Root         string
+	Args         []string
+	Environment  []string
+	SavedPlan    string
+	Installed    bool
+	Run          func(context.Context, []string, []string) error
+	CheckModules func(context.Context, []string, []string) error
 }
 
 // Prepared contains the updated OpenTofu environment and workspace lease.
@@ -243,6 +244,10 @@ func (request *providerPreparation) selectReleases(
 		return ctx, false, err
 	}
 
+	if request.readonlyInit() {
+		return request.initializeReadonly(ctx, lockPath, current, runtime, record.Lock)
+	}
+
 	return request.initialize(ctx, lockPath, current, record)
 }
 
@@ -339,23 +344,6 @@ func (request *providerPreparation) initialize(
 	current providerLockFile,
 	record providerPlanRecord,
 ) (context.Context, bool, error) {
-	if request.readonlyInit() {
-		if !current.exists {
-			return ctx, false, errReadonlyProviderLock
-		}
-
-		matches, err := sameProviderSelections(current.data, record.Lock)
-		if err != nil {
-			return ctx, false, err
-		}
-
-		if !matches {
-			return ctx, false, errReadonlyProviderLock
-		}
-
-		return ctx, true, request.Run(ctx, request.Args, request.Environment)
-	}
-
 	if err := writeProviderFile(lockPath, record.Lock); err != nil {
 		return ctx, false, err
 	}
@@ -408,6 +396,35 @@ func (request *providerPreparation) initialize(
 	}
 
 	return context.WithValue(ctx, providerPlanKey{}, record), explicit, nil
+}
+
+func (request *providerPreparation) initializeReadonly(
+	ctx context.Context,
+	lockPath string,
+	current providerLockFile,
+	runtime providerLockFile,
+	wanted []byte,
+) (context.Context, bool, error) {
+	if !runtime.exists {
+		return ctx, false, errReadonlyProviderLock
+	}
+
+	matches, err := sameProviderSelections(runtime.data, wanted)
+	if err != nil {
+		return ctx, false, err
+	}
+
+	if !matches {
+		return ctx, false, errReadonlyProviderLock
+	}
+
+	if request.Installed && !current.exists {
+		if err := writeProviderFile(lockPath, runtime.data); err != nil {
+			return ctx, false, err
+		}
+	}
+
+	return ctx, true, request.Run(ctx, request.Args, request.Environment)
 }
 
 func (request *providerPreparation) readonlyInit() bool {

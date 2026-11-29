@@ -475,7 +475,7 @@ func installProvider(
 		targetPath,
 	)
 	fmt.Fprintf(
-		os.Stdout,
+		providerProgress(row),
 		"%s one provider source_address=%s tag=%s target_path=%s\n",
 		action,
 		row.source,
@@ -484,6 +484,14 @@ func installProvider(
 	)
 
 	return nil
+}
+
+func providerProgress(row pinRow) *os.File {
+	if row.asset != "" {
+		return os.Stderr
+	}
+
+	return os.Stdout
 }
 
 func extractProviderCandidate(
@@ -607,7 +615,7 @@ func downloadArchive(
 	}
 
 	command := exec.CommandContext(ctx, "gh", downloadArgs...)
-	command.Stdout = os.Stdout
+	command.Stdout = providerProgress(row)
 	command.Stderr = os.Stderr
 	if err := procgroup.Run(command); err != nil {
 		if ctx.Err() != nil {

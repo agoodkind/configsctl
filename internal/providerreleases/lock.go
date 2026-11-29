@@ -240,6 +240,7 @@ func mirrorProviderHash(mirror string, row pinRow) (string, error) {
 			"err",
 			err,
 		)
+
 		return "", fmt.Errorf("hash the installed provider %s %s: %w", row.source, row.version, err)
 	}
 

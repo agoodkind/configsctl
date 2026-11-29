@@ -53,6 +53,10 @@ func requiredReleaseSources(
 
 	if tofuargs.Subcommand(request.Args) != tofuInit ||
 		tofuargs.BooleanArgument(request.Args, "backend", true) {
+		if explicitBackendTransition(request.Args) {
+			return bootstrapProviderSources(request), nil
+		}
+
 		return readOpenTofuProviderSources(ctx, request)
 	}
 
@@ -62,6 +66,15 @@ func requiredReleaseSources(
 		sources:   mappedSources(sources, request.Releases),
 		bootstrap: false,
 	}, err
+}
+
+func explicitBackendTransition(args []string) bool {
+	return tofuargs.Subcommand(args) == tofuInit &&
+		(tofuargs.BooleanArgument(
+			args,
+			"reconfigure",
+			false,
+		) || tofuargs.BooleanArgument(args, "migrate-state", false))
 }
 
 func readOpenTofuProviderSources(
@@ -76,11 +89,7 @@ func readOpenTofuProviderSources(
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := procgroup.RunGroup(command); err != nil {
 		if backendNeedsInitialConfiguration(request, stderr.String()) && ctx.Err() == nil {
-			slog.Info("providers.bootstrap", "workspace", request.Workspace)
-			return providerRequirements{
-				sources:   slices.Sorted(maps.Keys(request.Releases)),
-				bootstrap: true,
-			}, nil
+			return bootstrapProviderSources(request), nil
 		}
 
 		slog.Error("providers.requirements_failed", "workspace", request.Workspace, "err", err)
@@ -102,6 +111,14 @@ func readOpenTofuProviderSources(
 		sources:   mappedSources(sources, request.Releases),
 		bootstrap: false,
 	}, nil
+}
+
+func bootstrapProviderSources(request providerPreparation) providerRequirements {
+	slog.Info("providers.bootstrap", "workspace", request.Workspace)
+	return providerRequirements{
+		sources:   slices.Sorted(maps.Keys(request.Releases)),
+		bootstrap: true,
+	}
 }
 
 func backendNeedsInitialConfiguration(request providerPreparation, diagnostics string) bool {
@@ -234,10 +251,22 @@ func providerModuleDirectories(ctx context.Context, request providerPreparation)
 		return []string{root}, nil
 	}
 
-	args := providerVariableArguments([]string{"get", "-no-color"}, request.Args)
-	if err := request.Run(ctx, args, request.Environment); err != nil {
-		slog.Error("providers.module_resolution_failed", "err", err)
-		return nil, fmt.Errorf("resolve modules for GitHub provider selection: %w", err)
+	get := tofuargs.Subcommand(request.Args) != tofuInit ||
+		tofuargs.BooleanArgument(request.Args, "get", true)
+	if get {
+		if err := resolveProviderModules(ctx, request); err != nil {
+			return nil, err
+		}
+	}
+
+	if request.Installed && request.CheckModules != nil {
+		if err := request.CheckModules(
+			ctx,
+			[]string{"providers"},
+			request.Environment,
+		); err != nil {
+			return nil, err
+		}
 	}
 
 	path := filepath.Join(
@@ -248,6 +277,13 @@ func providerModuleDirectories(ctx context.Context, request providerPreparation)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		slog.Error("providers.module_manifest_read_failed", "err", err)
+		if !get && errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf(
+				"run init without -get=false to create the module manifest: %w",
+				err,
+			)
+		}
+
 		return nil, fmt.Errorf("read module resolutions for GitHub provider selection: %w", err)
 	}
 
@@ -270,6 +306,25 @@ func providerModuleDirectories(ctx context.Context, request providerPreparation)
 	}
 
 	return slices.Compact(slices.Sorted(slices.Values(directories))), nil
+}
+
+func resolveProviderModules(ctx context.Context, request providerPreparation) error {
+	args := providerVariableArguments([]string{"get", "-no-color"}, request.Args)
+	if request.CheckModules != nil {
+		if err := request.CheckModules(ctx, args, request.Environment); err != nil {
+			return err
+		}
+	}
+
+	command := exec.CommandContext(ctx, "tofu", args...)
+	command.Dir, command.Env = request.Root, request.Environment
+	command.Stdout, command.Stderr = os.Stderr, os.Stderr
+	if err := procgroup.RunGroup(command); err != nil {
+		slog.Error("providers.module_resolution_failed", "err", err)
+		return fmt.Errorf("resolve modules for GitHub provider selection: %w", err)
+	}
+
+	return nil
 }
 
 func providerVariableArguments(command, args []string) []string {

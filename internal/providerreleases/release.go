@@ -97,7 +97,8 @@ func (selection providerReleaseSelection) row(
 ) (pinRow, error) {
 	digest, hasPrefix := strings.CutPrefix(selection.Digest, "sha256:")
 	if repository, configured := releases[selection.Source]; !configured || repository != selection.Repository ||
-		selection.Platform != platform || selection.PublishedAt.Unix() <= 0 ||
+		selection.Platform != platform ||
+		selection.PublishedAt.Unix() <= 0 ||
 		selection.ReleaseID <= 0 ||
 		!hasPrefix ||
 		!pinSHA256Pattern.MatchString(digest) {

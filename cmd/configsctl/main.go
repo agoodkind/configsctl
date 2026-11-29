@@ -418,6 +418,14 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 			Environment: childEnv,
 			SavedPlan:   savedPlan,
 			Installed:   installedSourceFrom(ctx) != nil,
+			CheckModules: func(ctx context.Context, args, environment []string) error {
+				return requireInstalledModuleCache(
+					ctx,
+					workspaceDir,
+					environmentValue(environment, "TF_DATA_DIR"),
+					args,
+				)
+			},
 			Run: func(ctx context.Context, args, environment []string) error {
 				return executeTofu(ctx, env, workspaceDir, args, args, environment)
 			},

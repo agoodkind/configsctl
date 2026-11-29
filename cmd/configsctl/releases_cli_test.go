@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -495,7 +496,7 @@ func TestTofuProviderReleasesKeepsInstalledSourceFilesUnchanged(t *testing.T) {
 	t.Chdir(fixture.tree.root)
 	originalMirror := filepath.Join(fixture.tree.root, "tmp", "mirror")
 
-	for range 2 {
+	for attempt := range 2 {
 		root := t.TempDir()
 		requirements := strings.Replace(
 			lockRootProviders,
@@ -516,6 +517,11 @@ func TestTofuProviderReleasesKeepsInstalledSourceFilesUnchanged(t *testing.T) {
 
 			return err
 		}
+		args := []string{"init", "-backend=false", "-input=false"}
+		if attempt == 1 {
+			args = append(args, "-lockfile=readonly")
+		}
+
 		_, prepared, err := providerreleases.Prepare(
 			t.Context(),
 			providerreleases.Request{
@@ -523,7 +529,7 @@ func TestTofuProviderReleasesKeepsInstalledSourceFilesUnchanged(t *testing.T) {
 				Mirror:    &originalMirror,
 				Workspace: fixture.root,
 				Root:      root,
-				Args:      []string{"init", "-backend=false", "-input=false"},
+				Args:      args,
 				Environment: append(
 					os.Environ(),
 					"TF_DATA_DIR="+filepath.Join(fixture.root, ".terraform"),
@@ -552,6 +558,55 @@ func TestTofuProviderReleasesKeepsInstalledSourceFilesUnchanged(t *testing.T) {
 	); got != fixture.seed {
 		t.Fatalf("installed seed changed:\n%s", got)
 	}
+}
+
+func TestTofuProviderReleasesHonorsInitModuleOptionsAndJSON(t *testing.T) {
+	fixture := newReleaseCommandFixture(t, true)
+	release := fixture.release(t, "v0.1.0", "2026-01-01T00:00:00Z", 31, false)
+	fixture.metadata(t, "[["+release+"]]")
+	args := []string{"init", "-get=false", "-input=false"}
+	requireFailure(t, fixture.command(t, args...), "run init without -get=false")
+	result := fixture.command(t, "init", "-input=false", "-json")
+	requireSuccess(t, result, "init -json")
+
+	for _, line := range strings.Split(strings.TrimSpace(result.stdout), "\n") {
+		if !json.Valid([]byte(line)) {
+			t.Fatalf("init -json emitted non-JSON output: %q", line)
+		}
+	}
+
+	requireSuccess(t, fixture.command(t, args...), args...)
+}
+
+func TestTofuProviderReleasesHonorsExplicitBackendReconfiguration(t *testing.T) {
+	fixture := newReleaseCommandFixture(t, true)
+	settings := filepath.Join(fixture.tree.root, "configsctl.yml")
+	writeFixtureFile(
+		t,
+		settings,
+		strings.Replace(
+			readReleaseFixture(t, settings),
+			"    tofu.example.test/agoodkind/unused: agoodkind/unused\n",
+			"",
+			1,
+		),
+	)
+	writeFixtureFile(
+		t,
+		filepath.Join(fixture.root, "backend.tf"),
+		fmt.Sprintf(localBackend, "new.tfstate"),
+	)
+	publishConfigsTree(t, fixture.tree)
+	requireFailure(t, fixture.command(t, "init", "-input=false"), "Backend initialization required")
+	release := fixture.release(t, "v0.1.0", "2026-01-01T00:00:00Z", 31, false)
+	fixture.metadata(t, "[["+release+"]]")
+	result := fixture.command(t, "init", "-reconfigure", "-input=false")
+	requireSuccess(t, result, "init -reconfigure")
+	if !strings.Contains(result.stderr, "providers.bootstrap") {
+		t.Fatal("reconfiguration did not prepare provider packages before init")
+	}
+
+	fixture.requireLock(t, providerFixtureVersionA)
 }
 
 func TestTofuProviderReleasesRefusesATrackedRuntimeLock(t *testing.T) {
