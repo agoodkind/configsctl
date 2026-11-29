@@ -13,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"goodkind.io/configsctl/internal/guestrefs"
 	"goodkind.io/configsctl/internal/installedsource"
+	"goodkind.io/configsctl/internal/providerreleases"
 	"goodkind.io/configsctl/internal/tofulock"
 )
 
@@ -41,7 +42,9 @@ type tofuSettings struct {
 	// WorkspacesDir is a path relative to the repository root.
 	WorkspacesDir string `yaml:"workspaces_dir"`
 	// ProviderMirror resolves relative to the settings file directory.
-	ProviderMirror *string `yaml:"provider_mirror"`
+	ProviderMirror   *string           `yaml:"provider_mirror"`
+	ProviderReleases map[string]string `yaml:"provider_releases"`
+	providerConfig   string
 	// tofuSecretEnv exports a vault key <EnvKeyPrefix><NAME> as the
 	// environment variable <NAME>.
 	EnvKeyPrefix string                      `yaml:"env_key_prefix"`
@@ -124,10 +127,15 @@ func parseSettings(data []byte, path string, mirror *string, resolveMirror bool)
 		loaded.Tofu.ProviderMirror = mirror
 	}
 
+	if err := providerreleases.Validate(loaded.Tofu.ProviderReleases); err != nil {
+		slog.Error("settings.provider_releases_invalid", "path", path, "err", err)
+		return loaded, fmt.Errorf("validate %s: %w", path, err)
+	}
+
 	if loaded.Tofu.ProviderMirror != nil && resolveMirror {
-		mirror, err := resolveProviderMirror(path, *loaded.Tofu.ProviderMirror)
+		mirror, err := providerreleases.ResolveMirror(path, *loaded.Tofu.ProviderMirror)
 		if err != nil {
-			return loaded, err
+			return loaded, fmt.Errorf("resolve the provider mirror in %s: %w", path, err)
 		}
 
 		loaded.Tofu.ProviderMirror = &mirror

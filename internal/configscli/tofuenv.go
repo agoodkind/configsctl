@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
-	"github.com/hashicorp/hcl/v2/hclparse"
+	"goodkind.io/configsctl/internal/providerreleases"
 	"goodkind.io/configsctl/internal/tofufiles"
 	"goodkind.io/configsctl/internal/vault"
 )
@@ -42,45 +42,13 @@ func tofuHasOperationalConfiguration(dir string) (bool, error) {
 	return len(blocks) > 0, nil
 }
 
-func tofuModuleFiles(dir string) (native, jsonFiles []string, err error) {
-	native, jsonFiles, err = tofufiles.Discover(dir)
-	if err != nil {
-		slog.Error("tofu module discovery failed", "dir", dir, "err", err)
-		return nil, nil, fmt.Errorf("list %s: %w", dir, err)
-	}
-
-	return native, jsonFiles, nil
-}
-
 // tofuModuleBlocks reads matching blocks from the active source files of dir.
 func tofuModuleBlocks(dir string, schema *hcl.BodySchema) (hcl.Blocks, error) {
-	native, jsonFiles, err := tofuModuleFiles(dir)
+	blocks, err := tofufiles.Blocks(dir, schema)
 	if err != nil {
-		return nil, err
-	}
+		slog.Error("tofu.module_blocks_failed", "directory", dir, "err", err)
 
-	parser := hclparse.NewParser()
-	var blocks hcl.Blocks
-
-	for index, path := range append(native, jsonFiles...) {
-		parse := parser.ParseHCLFile
-		if index >= len(native) {
-			parse = parser.ParseJSONFile
-		}
-
-		file, diags := parse(path)
-		if diags.HasErrors() {
-			slog.Error("tofu module parse failed", "path", path, "err", diags.Error())
-			return nil, fmt.Errorf("parse %s: %w", path, diags)
-		}
-
-		content, _, diags := file.Body.PartialContent(schema)
-		if diags.HasErrors() {
-			slog.Error("tofu block read failed", "path", path, "err", diags.Error())
-			return nil, fmt.Errorf("read blocks in %s: %w", path, diags)
-		}
-
-		blocks = append(blocks, content.Blocks...)
+		return nil, fmt.Errorf("read OpenTofu module blocks: %w", err)
 	}
 
 	return blocks, nil
@@ -184,10 +152,12 @@ func tofuSecretEnv(
 		)
 	}
 
-	if tofu.ProviderMirror != nil {
-		configuration, err := tofuProviderConfig(*tofu.ProviderMirror)
+	if tofu.providerConfig != "" {
+		assignments = append(assignments, providerConfigVariable+"="+tofu.providerConfig)
+	} else if tofu.ProviderMirror != nil && len(tofu.ProviderReleases) == 0 {
+		configuration, err := providerreleases.CLIConfig(*tofu.ProviderMirror)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("configure the provider mirror: %w", err)
 		}
 
 		assignments = append(assignments, "TF_CLI_CONFIG_FILE="+configuration)

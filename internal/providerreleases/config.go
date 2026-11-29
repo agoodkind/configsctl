@@ -1,10 +1,10 @@
-package configscli
+// Package providerreleases installs selected provider packages for OpenTofu.
+package providerreleases
 
 import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"text/template"
 
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/zclconf/go-cty/cty"
@@ -25,19 +24,29 @@ const (
 	providerConfigMode    = 0o600
 )
 
-//go:embed providerconfig.tfrc.tmpl
-var providerConfigTemplate string
-
 var providerDirectoryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-type providerTemplateData struct {
-	Mirror  cty.Value
-	Sources cty.Value
+var errNoProviderSources = errors.New(
+	"provider mirror does not contain any source directories; run the provider installer",
+)
+
+var errProviderMirrorEmpty = errors.New(
+	"tofu.provider_mirror must contain a directory path when declared",
+)
+
+type providerMirror struct {
+	directory string
+	sources   []string
 }
 
-func resolveProviderMirror(settingsPath, mirror string) (string, error) {
+// ResolveMirror returns the absolute path of an existing provider mirror.
+//
+// Relative mirror paths use the directory of the settings file.
+//
+//	ResolveMirror("/configs/configsctl.yml", "plugins")
+func ResolveMirror(settingsPath, mirror string) (string, error) {
 	if mirror == "" {
-		return "", errors.New("tofu.provider_mirror must contain a directory path when declared")
+		return "", errProviderMirrorEmpty
 	}
 
 	if !filepath.IsAbs(mirror) {
@@ -68,18 +77,26 @@ func resolveProviderMirror(settingsPath, mirror string) (string, error) {
 	return absolute, nil
 }
 
-func tofuProviderConfig(mirror string) (string, error) {
+// CLIConfig returns the path of an OpenTofu CLI configuration for a mirror.
+//
+// It reuses a cached file when the configuration bytes match.
+//
+//	CLIConfig("/configs/plugins")
+func CLIConfig(mirror string) (string, error) {
 	sources, err := providerMirrorSources(mirror)
 	if err != nil {
 		slog.Error("provider mirror discovery failed", "path", mirror, "err", err)
 		return "", err
 	}
 
-	content, err := renderProviderConfig(mirror, sources)
-	if err != nil {
-		slog.Error("provider configuration rendering failed", "err", err)
-		return "", err
-	}
+	return cacheMirrorConfiguration(providerMirror{
+		directory: mirror,
+		sources:   sources,
+	})
+}
+
+func cacheMirrorConfiguration(mirrors ...providerMirror) (string, error) {
+	content := renderProviderConfig(mirrors)
 
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -97,7 +114,7 @@ func tofuProviderConfig(mirror string) (string, error) {
 		return "", err
 	}
 
-	slog.Debug("provider configuration ready", "path", path, "mirror", mirror)
+	slog.Debug("provider configuration ready", "path", path)
 
 	return path, nil
 }
@@ -159,10 +176,7 @@ func providerMirrorSources(mirror string) ([]string, error) {
 	}
 
 	if len(paths) == 0 {
-		return nil, fmt.Errorf(
-			"provider mirror %s does not contain any source directories; run the provider installer",
-			mirror,
-		)
+		return nil, fmt.Errorf("%s: %w", mirror, errNoProviderSources)
 	}
 
 	for index, path := range paths {
@@ -172,31 +186,47 @@ func providerMirrorSources(mirror string) ([]string, error) {
 	return paths, nil
 }
 
-func renderProviderConfig(mirror string, sources []string) ([]byte, error) {
-	functions := template.FuncMap{
-		"hcl": func(value cty.Value) string {
-			return string(hclwrite.TokensForValue(value).Bytes())
-		},
-	}
-	parsed, err := template.New("providerconfig").Funcs(functions).Parse(providerConfigTemplate)
-	if err != nil {
-		slog.Error("provider configuration template parse failed", "err", err)
-		return nil, fmt.Errorf("parse provider configuration template: %w", err)
+func renderProviderConfig(mirrors []providerMirror) []byte {
+	file := hclwrite.NewEmptyFile()
+	installation := file.Body().AppendNewBlock("provider_installation", nil).Body()
+	var excluded []cty.Value
+
+	for _, mirror := range mirrors {
+		if len(mirror.sources) == 0 {
+			continue
+		}
+
+		values := make([]cty.Value, len(mirror.sources))
+		for index, source := range mirror.sources {
+			values[index] = cty.StringVal(source)
+		}
+
+		block := installation.AppendNewBlock("filesystem_mirror", nil).Body()
+		block.SetAttributeValue("path", cty.StringVal(mirror.directory))
+		block.SetAttributeValue("include", cty.ListVal(values))
+		excluded = append(excluded, values...)
 	}
 
-	values := make([]cty.Value, 0, len(sources))
-	for _, source := range sources {
-		values = append(values, cty.StringVal(source))
+	direct := installation.AppendNewBlock("direct", nil).Body()
+	direct.SetAttributeValue("exclude", cty.ListVal(excluded))
+
+	return file.Bytes()
+}
+
+func readOptionalMirror(directory string) (providerMirror, error) {
+	mirror := providerMirror{directory: directory, sources: nil}
+	if _, err := os.Stat(directory); errors.Is(err, os.ErrNotExist) {
+		return mirror, nil
 	}
 
-	data := providerTemplateData{Mirror: cty.StringVal(mirror), Sources: cty.ListVal(values)}
-	var output bytes.Buffer
-	if err := parsed.Execute(&output, data); err != nil {
-		slog.Error("provider configuration template execution failed", "err", err)
-		return nil, fmt.Errorf("render provider configuration template: %w", err)
+	sources, err := providerMirrorSources(directory)
+	if errors.Is(err, errNoProviderSources) {
+		return mirror, nil
 	}
 
-	return output.Bytes(), nil
+	mirror.sources = sources
+
+	return mirror, err
 }
 
 func cacheProviderConfig(cache string, content []byte) (string, error) {

@@ -1,4 +1,4 @@
-package configscli
+package providerreleases
 
 import (
 	"archive/zip"
