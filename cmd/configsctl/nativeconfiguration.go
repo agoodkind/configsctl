@@ -108,7 +108,7 @@ func loadTofuWorkspace(ctx context.Context, args []string) (settings, string, []
 	if loaded.Tofu.ProviderMirror != nil && len(loaded.Tofu.ProviderReleases) == 0 {
 		mirror, err := providerreleases.ResolveMirror(settingsFile, *loaded.Tofu.ProviderMirror)
 		if err != nil {
-			return loaded, "", nil, err
+			return loaded, "", nil, fmt.Errorf("resolve the OpenTofu provider mirror: %w", err)
 		}
 
 		loaded.Tofu.ProviderMirror = &mirror

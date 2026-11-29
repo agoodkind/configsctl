@@ -67,7 +67,7 @@ var (
 //
 // The caller passes the verified root and the complete OpenTofu environment.
 //
-// For example, a caller defers prepared.Release() before dispatching plan.
+//	defer prepared.Release()
 func Prepare(ctx context.Context, input Request) (context.Context, Prepared, error) {
 	if len(input.Releases) == 0 {
 		return ctx, Prepared{
@@ -87,6 +87,7 @@ func Prepare(ctx context.Context, input Request) (context.Context, Prepared, err
 	prepared, initialized, err := request.prepare(ctx)
 	if err != nil {
 		release()
+
 		return ctx, Prepared{}, err
 	}
 
@@ -99,7 +100,10 @@ func Prepare(ctx context.Context, input Request) (context.Context, Prepared, err
 }
 
 // ChangesLock reports whether an invocation needs provider preparation.
+//
 // Help and inspection commands use the provider installation already present.
+//
+//	ChangesLock([]string{"plan"})
 func ChangesLock(args []string) bool {
 	if tofuargs.BooleanArgument(args, "help", false) || tofuargs.BooleanArgument(args, "h", false) {
 		return false
@@ -148,7 +152,13 @@ func (request *providerPreparation) prepare(ctx context.Context) (context.Contex
 	}
 
 	if request.SavedPlan != "" {
-		return request.restorePlan(ctx, request.SavedPlan, lockPath, current, seed.exists)
+		return request.restorePlan(
+			ctx,
+			workspacePath(request.Workspace, request.SavedPlan),
+			lockPath,
+			current,
+			seed.exists,
+		)
 	}
 
 	return request.selectReleases(ctx, lockPath, current, runtime, seed)
@@ -166,6 +176,14 @@ func rejectProviderSourceOverrides(args []string) error {
 
 		option, _, _ := strings.Cut(strings.TrimLeft(argument, "-"), "=")
 		if option == "chdir" || option == "from-module" {
+			slog.Error(
+				"providers.source_override_refused",
+				"option",
+				option,
+				"err",
+				errProviderSourceOverride,
+			)
+
 			return fmt.Errorf("remove -%s: %w", option, errProviderSourceOverride)
 		}
 	}
@@ -351,7 +369,7 @@ func (request *providerPreparation) initialize(
 	explicit := tofuargs.Subcommand(request.Args) == tofuInit
 	args := request.Args
 	if !explicit {
-		args = providerVariableArguments([]string{tofuInit, "-input=false", "-no-color"}, args)
+		args = providerVariableArguments([]string{tofuInit, "-input=false", noColorOption}, args)
 		if record.path != "" {
 			args = append(args, "-lockfile=readonly")
 		}
@@ -436,6 +454,7 @@ func (request *providerPreparation) mirrorLocations() (providersInstallOptions, 
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		slog.Error("providers.release_cache_location_failed", "err", err)
+
 		return providersInstallOptions{}, fmt.Errorf("find the provider release cache: %w", err)
 	}
 
@@ -453,6 +472,7 @@ func (request *providerPreparation) mirrorLocations() (providersInstallOptions, 
 		mirror, err = filepath.Abs(*request.Mirror)
 		if err != nil {
 			slog.Error("providers.release_mirror_location_failed", "err", err)
+
 			return providersInstallOptions{}, fmt.Errorf("resolve tofu.provider_mirror: %w", err)
 		}
 	}
@@ -468,6 +488,7 @@ func requireExternalCache(cache string) error {
 	root, err := os.Getwd()
 	if err != nil {
 		slog.Error("providers.installed_directory_failed", "err", err)
+
 		return fmt.Errorf("resolve the installed source directory: %w", err)
 	}
 
@@ -490,6 +511,7 @@ func (request *providerPreparation) installReleases(
 	if len(rows) != 0 {
 		if err := os.MkdirAll(filepath.Dir(options.archiveDir), providerDirectoryMode); err != nil {
 			slog.Error("providers.release_cache_create_failed", "err", err)
+
 			return "", fmt.Errorf("create the provider release cache: %w", err)
 		}
 
@@ -517,6 +539,7 @@ func (request *providerPreparation) configureMirror() error {
 			primary.sources,
 			func(source string) bool {
 				_, configured := request.Releases[source]
+
 				return !configured
 			},
 		)
@@ -556,6 +579,7 @@ func (request *providerPreparation) installedMirror(
 	directory, err := filepath.Abs(*request.Mirror)
 	if err != nil {
 		slog.Error("providers.installed_mirror_location_failed", "err", err)
+
 		return providerMirror{}, fmt.Errorf("resolve the installed provider mirror: %w", err)
 	}
 

@@ -37,10 +37,6 @@ func tofuInvocation(
 	passwordFile string,
 	args []string,
 ) ([]string, []string, error) {
-	if len(settings.ProviderReleases) != 0 {
-		settings.ProviderMirror = nil
-	}
-
 	secrets, err := tofuSecretEnv(settings, workspace, defaultVaultFile, passwordFile)
 	if err != nil {
 		return nil, nil, err

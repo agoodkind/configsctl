@@ -48,6 +48,7 @@ func runProviderReleaseFixture() int {
 	if slices.Equal(args, []string{"api", "--paginate", "--slurp", endpoint}) {
 		if err := printProviderFixture(filepath.Join(dir, providerFixtureAPI)); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+
 			return 1
 		}
 
@@ -64,6 +65,7 @@ func runProviderReleaseFixture() int {
 
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
+
 			return 1
 		}
 
@@ -89,6 +91,7 @@ func printProviderFixture(path string) error {
 func runProviderTofuFixture() int {
 	if err := providerTofuFixture(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+
 		return 1
 	}
 
@@ -128,6 +131,7 @@ func providerTofuFixture(args []string) error {
 
 		if args[0] == "show" {
 			fmt.Println(`{"format_version":"1.2","resource_changes":[]}`)
+
 			return nil
 		}
 
@@ -579,6 +583,13 @@ func TestTofuProviderReleasesHonorsInitModuleOptionsAndJSON(t *testing.T) {
 }
 
 func TestTofuProviderReleasesHonorsExplicitBackendReconfiguration(t *testing.T) {
+	for _, option := range []string{"-reconfigure", "-force-copy"} {
+		t.Run(option, func(t *testing.T) { checkReleaseBackendTransition(t, option) })
+	}
+}
+
+func checkReleaseBackendTransition(t *testing.T, option string) {
+	t.Helper()
 	fixture := newReleaseCommandFixture(t, true)
 	settings := filepath.Join(fixture.tree.root, "configsctl.yml")
 	writeFixtureFile(
@@ -600,8 +611,9 @@ func TestTofuProviderReleasesHonorsExplicitBackendReconfiguration(t *testing.T) 
 	requireFailure(t, fixture.command(t, "init", "-input=false"), "Backend initialization required")
 	release := fixture.release(t, "v0.1.0", "2026-01-01T00:00:00Z", 31, false)
 	fixture.metadata(t, "[["+release+"]]")
-	result := fixture.command(t, "init", "-reconfigure", "-input=false")
-	requireSuccess(t, result, "init -reconfigure")
+	args := []string{"init", option, "-input=false"}
+	result := fixture.command(t, args...)
+	requireSuccess(t, result, args...)
 	if !strings.Contains(result.stderr, "providers.bootstrap") {
 		t.Fatal("reconfiguration did not prepare provider packages before init")
 	}

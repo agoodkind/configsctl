@@ -83,7 +83,7 @@ type providersInstallOptions struct {
 //
 // It verifies each host archive before it publishes a provider package.
 //
-// For example, configsctl providers install installs the default pin file.
+//	configsctl providers install
 func InstallPinned(args []string) error {
 	if len(args) == 0 || args[0] != "install" {
 		return errors.New(providersUsage)
@@ -518,6 +518,16 @@ func extractProviderCandidate(
 		}
 
 		if member != nil || !file.Mode().IsRegular() {
+			slog.Error(
+				"providers.archive_member_invalid",
+				"archive",
+				archivePath,
+				"member",
+				memberName,
+				"err",
+				errArchiveMemberType,
+			)
+
 			return "", "", fmt.Errorf(
 				"%s member %s: %w",
 				archivePath,
@@ -530,6 +540,16 @@ func extractProviderCandidate(
 	}
 
 	if member == nil {
+		slog.Error(
+			"providers.archive_member_missing",
+			"archive",
+			archivePath,
+			"member",
+			memberName,
+			"err",
+			errArchiveMemberMissing,
+		)
+
 		return "", "", fmt.Errorf(
 			"%s member %s: %w",
 			archivePath,

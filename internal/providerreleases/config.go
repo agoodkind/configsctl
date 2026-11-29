@@ -39,8 +39,11 @@ type providerMirror struct {
 	sources   []string
 }
 
-// ResolveMirror locates the configured provider mirror relative to the settings file.
-// It requires an existing directory for use by the pinned installer path.
+// ResolveMirror returns the absolute path of an existing provider mirror.
+//
+// Relative mirror paths use the directory of the settings file.
+//
+//	ResolveMirror("/configs/configsctl.yml", "plugins")
 func ResolveMirror(settingsPath, mirror string) (string, error) {
 	if mirror == "" {
 		return "", errProviderMirrorEmpty
@@ -75,7 +78,10 @@ func ResolveMirror(settingsPath, mirror string) (string, error) {
 }
 
 // CLIConfig returns the path of an OpenTofu CLI configuration for a mirror.
+//
 // It reuses a cached file when the configuration bytes match.
+//
+//	CLIConfig("/configs/plugins")
 func CLIConfig(mirror string) (string, error) {
 	sources, err := providerMirrorSources(mirror)
 	if err != nil {

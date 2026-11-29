@@ -23,6 +23,7 @@ import (
 const (
 	providerLockName = ".terraform.lock.hcl"
 	providerSeedName = ".terraform.providers.hcl"
+	providerBlock    = "provider"
 )
 
 var (
@@ -50,12 +51,14 @@ func readProviderLock(path string) (providerLockFile, error) {
 
 	if err != nil {
 		slog.Error("providers.lock_inspect_failed", "path", path, "err", err)
+
 		return providerLockFile{}, fmt.Errorf("inspect provider lock %s: %w", path, err)
 	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
 		slog.Error("providers.lock_read_failed", "path", path, "err", err)
+
 		return providerLockFile{}, fmt.Errorf("read provider lock %s: %w", path, err)
 	}
 
@@ -86,6 +89,7 @@ func requireWritableProviderLock(
 	command.Stderr = os.Stderr
 	if err := procgroup.Run(command); err != nil {
 		slog.Error("providers.git_lock_inspect_failed", "workspace", workspace, "err", err)
+
 		return fmt.Errorf("verify .terraform.lock.hcl is untracked: %w", err)
 	}
 
@@ -103,6 +107,7 @@ func providerLockDocument(data []byte) (*hclwrite.File, error) {
 	file, diagnostics := hclwrite.ParseConfig(data, providerLockName, hcl.InitialPos)
 	if diagnostics.HasErrors() {
 		slog.Error("providers.lock_parse_failed", "err", diagnostics.Error())
+
 		return nil, fmt.Errorf("parse %s: %w", providerLockName, diagnostics)
 	}
 
@@ -124,7 +129,7 @@ func seedProviderLock(
 	body := file.Body()
 	for _, block := range body.Blocks() {
 		labels := block.Labels()
-		if block.Type() == "provider" && len(labels) == 1 {
+		if block.Type() == providerBlock && len(labels) == 1 {
 			if _, dynamic := releases[canonicalProviderSource(labels[0])]; dynamic {
 				body.RemoveBlock(block)
 			}
@@ -138,7 +143,7 @@ func seedProviderLock(
 		}
 
 		body.AppendNewline()
-		block := body.AppendNewBlock("provider", []string{row.source}).Body()
+		block := body.AppendNewBlock(providerBlock, []string{row.source}).Body()
 		block.SetAttributeValue("version", cty.StringVal(row.version))
 		block.SetAttributeValue("hashes", cty.ListVal([]cty.Value{cty.StringVal(hash)}))
 	}
@@ -177,7 +182,7 @@ func mergeProviderLocks(seed, runtime providerLockFile) (*hclwrite.File, error) 
 
 func providerLockSource(block *hclwrite.Block) string {
 	labels := block.Labels()
-	if block.Type() != "provider" || len(labels) != 1 {
+	if block.Type() != providerBlock || len(labels) != 1 {
 		return ""
 	}
 
@@ -213,12 +218,12 @@ func providerLockSelections(file *hclwrite.File) map[string]string {
 		var selection strings.Builder
 
 		for _, token := range tokens {
-			switch token.Type {
-			case hclsyntax.TokenComma, hclsyntax.TokenNewline, hclsyntax.TokenComment:
+			if token.Type == hclsyntax.TokenComma || token.Type == hclsyntax.TokenNewline ||
+				token.Type == hclsyntax.TokenComment {
 				continue
-			default:
-				selection.Write(token.Bytes)
 			}
+
+			selection.Write(token.Bytes)
 		}
 
 		selections[providerLockSource(block)] = selection.String()
@@ -251,6 +256,7 @@ func writeProviderFile(path string, data []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".configsctl-provider-*")
 	if err != nil {
 		slog.Error("providers.file_create_failed", "path", path, "err", err)
+
 		return fmt.Errorf("create a temporary provider file for %s: %w", path, err)
 	}
 
@@ -258,11 +264,13 @@ func writeProviderFile(path string, data []byte) error {
 	_, writeErr := file.Write(data)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		slog.Error("providers.file_write_failed", "path", path, "err", err)
+
 		return fmt.Errorf("write a temporary provider file for %s: %w", path, err)
 	}
 
 	if err := os.Rename(file.Name(), path); err != nil {
 		slog.Error("providers.file_publish_failed", "path", path, "err", err)
+
 		return fmt.Errorf("publish provider file %s: %w", path, err)
 	}
 

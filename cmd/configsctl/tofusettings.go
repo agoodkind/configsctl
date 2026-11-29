@@ -128,13 +128,14 @@ func parseSettings(data []byte, path string, mirror *string, resolveMirror bool)
 	}
 
 	if err := providerreleases.Validate(loaded.Tofu.ProviderReleases); err != nil {
-		return loaded, err
+		slog.Error("settings.provider_releases_invalid", "path", path, "err", err)
+		return loaded, fmt.Errorf("validate %s: %w", path, err)
 	}
 
 	if loaded.Tofu.ProviderMirror != nil && resolveMirror {
 		mirror, err := providerreleases.ResolveMirror(path, *loaded.Tofu.ProviderMirror)
 		if err != nil {
-			return loaded, err
+			return loaded, fmt.Errorf("resolve the provider mirror in %s: %w", path, err)
 		}
 
 		loaded.Tofu.ProviderMirror = &mirror

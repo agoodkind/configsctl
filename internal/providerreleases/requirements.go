@@ -70,18 +70,16 @@ func requiredReleaseSources(
 
 func explicitBackendTransition(args []string) bool {
 	return tofuargs.Subcommand(args) == tofuInit &&
-		(tofuargs.BooleanArgument(
-			args,
-			"reconfigure",
-			false,
-		) || tofuargs.BooleanArgument(args, "migrate-state", false))
+		(tofuargs.BooleanArgument(args, "reconfigure", false) ||
+			tofuargs.BooleanArgument(args, "migrate-state", false) ||
+			tofuargs.BooleanArgument(args, "force-copy", false))
 }
 
 func readOpenTofuProviderSources(
 	ctx context.Context,
 	request providerPreparation,
 ) (providerRequirements, error) {
-	args := providerVariableArguments([]string{"providers", "-no-color"}, request.Args)
+	args := providerVariableArguments([]string{"providers", noColorOption}, request.Args)
 	command := exec.CommandContext(ctx, "tofu", args...)
 	command.Dir = request.Root
 	command.Env = request.Environment
@@ -115,6 +113,7 @@ func readOpenTofuProviderSources(
 
 func bootstrapProviderSources(request providerPreparation) providerRequirements {
 	slog.Info("providers.bootstrap", "workspace", request.Workspace)
+
 	return providerRequirements{
 		sources:   slices.Sorted(maps.Keys(request.Releases)),
 		bootstrap: true,
@@ -138,6 +137,7 @@ func mappedSources(sources []string, releases map[string]string) []string {
 		sources,
 		func(source string) bool {
 			_, configured := releases[source]
+
 			return !configured
 		},
 	)
@@ -152,6 +152,8 @@ func configuredProviderSources(directories []string) ([]string, error) {
 	for _, directory := range directories {
 		blocks, err := tofufiles.Blocks(directory, terraformSchema)
 		if err != nil {
+			slog.Error("providers.declarations_read_failed", "directory", directory, "err", err)
+
 			return nil, fmt.Errorf("read provider declarations: %w", err)
 		}
 
@@ -171,16 +173,16 @@ func configuredProviderSources(directories []string) ([]string, error) {
 }
 
 func compareProviderDeclarations(first, second *hcl.Block) int {
-	a, b := first.DefRange.Filename, second.DefRange.Filename
-	if isProviderOverride(a) != isProviderOverride(b) {
-		if isProviderOverride(a) {
+	firstPath, secondPath := first.DefRange.Filename, second.DefRange.Filename
+	if isProviderOverride(firstPath) != isProviderOverride(secondPath) {
+		if isProviderOverride(firstPath) {
 			return 1
 		}
 
 		return -1
 	}
 
-	return strings.Compare(a, b)
+	return strings.Compare(firstPath, secondPath)
 }
 
 func isProviderOverride(path string) bool {
@@ -194,6 +196,7 @@ func collectRequiredProviders(terraform *hcl.Block, required map[string]string) 
 	content, _, diagnostics := terraform.Body.PartialContent(requiredProvidersSchema)
 	if diagnostics.HasErrors() {
 		slog.Error("providers.requirements_parse_failed", "err", diagnostics.Error())
+
 		return fmt.Errorf("read required providers: %w", diagnostics)
 	}
 
@@ -201,6 +204,7 @@ func collectRequiredProviders(terraform *hcl.Block, required map[string]string) 
 		attributes, diagnostics := block.Body.JustAttributes()
 		if diagnostics.HasErrors() {
 			slog.Error("providers.requirements_read_failed", "err", diagnostics.Error())
+
 			return fmt.Errorf("read provider requirements: %w", diagnostics)
 		}
 
@@ -294,6 +298,7 @@ func providerModuleDirectories(ctx context.Context, request providerPreparation)
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		slog.Error("providers.module_manifest_decode_failed", "err", err)
+
 		return nil, fmt.Errorf("decode module resolutions for GitHub provider selection: %w", err)
 	}
 
@@ -309,7 +314,7 @@ func providerModuleDirectories(ctx context.Context, request providerPreparation)
 }
 
 func resolveProviderModules(ctx context.Context, request providerPreparation) error {
-	args := providerVariableArguments([]string{"get", "-no-color"}, request.Args)
+	args := providerVariableArguments([]string{"get", noColorOption}, request.Args)
 	if request.CheckModules != nil {
 		if err := request.CheckModules(ctx, args, request.Environment); err != nil {
 			return err
@@ -321,6 +326,7 @@ func resolveProviderModules(ctx context.Context, request providerPreparation) er
 	command.Stdout, command.Stderr = os.Stderr, os.Stderr
 	if err := procgroup.RunGroup(command); err != nil {
 		slog.Error("providers.module_resolution_failed", "err", err)
+
 		return fmt.Errorf("resolve modules for GitHub provider selection: %w", err)
 	}
 
@@ -393,3 +399,5 @@ func environmentValue(environment []string, name string) string {
 const providerConfigVariable = "TF_CLI_CONFIG_FILE"
 
 const tofuInit = "init"
+
+const noColorOption = "-no-color"

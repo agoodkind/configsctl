@@ -49,6 +49,7 @@ func (record *providerPlanRecord) removeUnusedReleases() error {
 		record.Releases,
 		func(release providerReleaseSelection) bool {
 			_, selected := selections[release.Source]
+
 			return !selected
 		},
 	)
@@ -63,6 +64,8 @@ func providerPlanDigest(path string) string {
 func providerPlanPath(plan string) (string, error) {
 	source, err := tofuplansource.Path(plan)
 	if err != nil {
+		slog.Error("providers.plan_record_path_failed", "err", err)
+
 		return "", fmt.Errorf("locate the saved plan source record: %w", err)
 	}
 
@@ -82,6 +85,8 @@ func loadProviderPlan(plan string) (providerPlanRecord, error) {
 
 	var record providerPlanRecord
 	if err := json.Unmarshal(data, &record); err != nil {
+		slog.Error("providers.plan_record_decode_failed", "err", err)
+
 		return providerPlanRecord{}, fmt.Errorf("decode the provider record: %w", err)
 	}
 
@@ -98,7 +103,7 @@ func loadProviderPlan(plan string) (providerPlanRecord, error) {
 	return record, nil
 }
 
-func (record providerPlanRecord) rows(releases map[string]string) ([]pinRow, error) {
+func (record *providerPlanRecord) rows(releases map[string]string) ([]pinRow, error) {
 	file, err := providerLockDocument(record.Lock)
 	if err != nil {
 		return nil, err
@@ -134,6 +139,14 @@ func requireLockedProviderRows(
 	versions := make(map[string]string, len(rows))
 	for _, row := range rows {
 		if versions[row.source] != "" {
+			slog.Error(
+				"providers.plan_record_duplicate",
+				"source",
+				row.source,
+				"err",
+				errDuplicatePlanProvider,
+			)
+
 			return fmt.Errorf("%s: %w", row.source, errDuplicatePlanProvider)
 		}
 
@@ -142,7 +155,7 @@ func requireLockedProviderRows(
 
 	for _, block := range file.Body().Blocks() {
 		labels := block.Labels()
-		if block.Type() != "provider" || len(labels) != 1 {
+		if block.Type() != providerBlock || len(labels) != 1 {
 			return errInvalidPlanLockBlock
 		}
 
@@ -171,7 +184,10 @@ func requireLockedProviderRows(
 }
 
 // RecordPlan saves the provider selection for a completed plan.
+//
 // It stores the record beside the source record for the same plan bytes.
+//
+//	RecordPlan(ctx, "saved.tfplan")
 func RecordPlan(ctx context.Context, plan string) error {
 	record, ok := ctx.Value(providerPlanKey{}).(providerPlanRecord)
 	if !ok {
@@ -187,11 +203,13 @@ func RecordPlan(ctx context.Context, plan string) error {
 	data, err := json.Marshal(record)
 	if err != nil {
 		slog.Error("providers.plan_record_encode_failed", "err", err)
+
 		return fmt.Errorf("encode saved plan provider selection: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), providerDirectoryMode); err != nil {
 		slog.Error("providers.plan_record_cache_failed", "path", path, "err", err)
+
 		return fmt.Errorf("create the saved plan provider cache: %w", err)
 	}
 
@@ -199,7 +217,10 @@ func RecordPlan(ctx context.Context, plan string) error {
 }
 
 // RequirePlan checks that apply copied the plan used for provider selection.
+//
 // Callers pass the private copy immediately before validating and applying it.
+//
+//	RequirePlan(ctx, "private/saved.tfplan")
 func RequirePlan(ctx context.Context, plan string) error {
 	record, ok := ctx.Value(providerPlanKey{}).(providerPlanRecord)
 	if !ok || record.path == "" {

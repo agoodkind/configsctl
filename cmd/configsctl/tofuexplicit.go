@@ -387,7 +387,8 @@ func prepareMutationPlan(
 		}
 
 		if err := providerreleases.RequirePlan(ctx, runner.planPath); err != nil {
-			return false, err
+			slog.Error("tofu.providers_plan_refused", "err", err)
+			return false, fmt.Errorf("verify the saved plan provider selection: %w", err)
 		}
 
 		return false, requireTofuPlanSource(ctx, request.workspaceDir, runner.planPath)
@@ -640,13 +641,8 @@ func newExplicitRunner(
 	passwordFile string,
 ) (explicitRunner, func(), error) {
 	var runner explicitRunner
-	invocation := settings
-	if len(settings.ProviderReleases) != 0 && settings.providerConfig == "" {
-		invocation.ProviderMirror = nil
-	}
-
 	assignments, err := tofuSecretEnv(
-		invocation,
+		settings,
 		request.workspaceDir,
 		defaultVaultFile,
 		passwordFile,

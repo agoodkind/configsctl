@@ -43,7 +43,14 @@ func tofuHasOperationalConfiguration(dir string) (bool, error) {
 
 // tofuModuleBlocks reads matching blocks from the active source files of dir.
 func tofuModuleBlocks(dir string, schema *hcl.BodySchema) (hcl.Blocks, error) {
-	return tofufiles.Blocks(dir, schema)
+	blocks, err := tofufiles.Blocks(dir, schema)
+	if err != nil {
+		slog.Error("tofu.module_blocks_failed", "directory", dir, "err", err)
+
+		return nil, fmt.Errorf("read OpenTofu module blocks: %w", err)
+	}
+
+	return blocks, nil
 }
 
 func tofuVariableNames(dir string) ([]string, error) {
@@ -144,10 +151,10 @@ func tofuSecretEnv(
 
 	if tofu.providerConfig != "" {
 		assignments = append(assignments, providerConfigVariable+"="+tofu.providerConfig)
-	} else if tofu.ProviderMirror != nil {
+	} else if tofu.ProviderMirror != nil && len(tofu.ProviderReleases) == 0 {
 		configuration, err := providerreleases.CLIConfig(*tofu.ProviderMirror)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("configure the provider mirror: %w", err)
 		}
 
 		assignments = append(assignments, "TF_CLI_CONFIG_FILE="+configuration)

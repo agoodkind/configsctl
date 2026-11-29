@@ -107,7 +107,12 @@ func run(args []string) error {
 	}
 
 	if command == "providers" {
-		return providerreleases.InstallPinned(args[1:])
+		if err := providerreleases.InstallPinned(args[1:]); err != nil {
+			slog.Error("providers.install_failed", "err", err)
+			return fmt.Errorf("install pinned providers: %w", err)
+		}
+
+		return nil
 	}
 
 	handler, ok := handlers[command]
@@ -330,10 +335,6 @@ func runTofu(env cmdEnv, args []string) error {
 	}
 	defer cleanupSource()
 
-	return runTofuWithSource(ctx, env, args)
-}
-
-func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 	passwordFile, err := vaultPassPath()
 	if err != nil {
 		return err
@@ -402,21 +403,37 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 		return err
 	}
 
-	savedPlan := savedPlanCandidate(safeArgs)
-	if savedPlan != "" {
-		savedPlan = workspacePath(workspaceDir, savedPlan)
+	request := tofuLockRequest{
+		workspaceDir:          workspaceDir,
+		env:                   childEnv,
+		args:                  safeArgs,
+		lockTargets:           loaded.Tofu.LockTargets,
+		requiredHosts:         requiredHosts,
+		independentWorkspaces: true,
+		guestModule:           "",
 	}
 
+	return runTofuWithSource(ctx, env, loaded.Tofu, request, passwordFile)
+}
+
+func runTofuWithSource(
+	ctx context.Context,
+	env cmdEnv,
+	settings tofuSettings,
+	request tofuLockRequest,
+	passwordFile string,
+) error {
+	workspaceDir, safeArgs := request.workspaceDir, request.args
 	ctx, prepared, err := providerreleases.Prepare(
 		ctx,
 		providerreleases.Request{
-			Releases:    loaded.Tofu.ProviderReleases,
-			Mirror:      loaded.Tofu.ProviderMirror,
+			Releases:    settings.ProviderReleases,
+			Mirror:      settings.ProviderMirror,
 			Workspace:   workspaceDir,
 			Root:        sourceExecutionPath(ctx, workspaceDir),
 			Args:        safeArgs,
-			Environment: childEnv,
-			SavedPlan:   savedPlan,
+			Environment: request.env,
+			SavedPlan:   savedPlanCandidate(safeArgs),
 			Installed:   installedSourceFrom(ctx) != nil,
 			CheckModules: func(ctx context.Context, args, environment []string) error {
 				return requireInstalledModuleCache(
@@ -440,8 +457,11 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 		return nil
 	}
 
-	childEnv = prepared.Environment
-	loaded.Tofu.providerConfig = prepared.Configuration
+	request.env = prepared.Environment
+	childEnv := request.env
+	settings.providerConfig = prepared.Configuration
+	credential := settings.Credentials[tofuWorkspaceKey(workspaceDir)]
+	usesCredential := len(request.requiredHosts) != 0
 
 	if usesCredential {
 		if err := requireInstalledModuleCache(
@@ -455,27 +475,14 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 	}
 
 	if tofuMutates(safeArgs) {
-		request := tofuLockRequest{
-			workspaceDir:          workspaceDir,
-			env:                   childEnv,
-			args:                  safeArgs,
-			lockTargets:           loaded.Tofu.LockTargets,
-			requiredHosts:         requiredHosts,
-			independentWorkspaces: true,
-			guestModule:           loaded.Tofu.lockGuestModule(workspaceDir),
-		}
-
-		return runIndependentMutation(ctx, env, loaded.Tofu, request, passwordFile)
+		request.guestModule = settings.lockGuestModule(workspaceDir)
+		return runIndependentMutation(ctx, env, settings, request, passwordFile)
 	}
 
-	commandArgs := safeArgs
 	release := func() {}
 	if usesCredential {
-		ctx, release, err = lockCredentialHost(
-			ctx,
-			credential.LockHost,
-			loaded.Tofu.LockTargets[tofuWorkspaceKey(workspaceDir)],
-		)
+		targets := settings.LockTargets[tofuWorkspaceKey(workspaceDir)]
+		ctx, release, err = lockCredentialHost(ctx, credential.LockHost, targets)
 	}
 
 	if err != nil {
@@ -488,18 +495,14 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 	}
 
 	if usesCredential {
-		rotatorPassword, err := vault.Secret(
-			credential.Dell.RotatorPasswordKey,
-			defaultVaultFile,
+		var patterns []redact.Pattern
+		childEnv, patterns, err = prepareMutationCredential(
+			ctx,
+			credential,
+			workspaceDir,
+			childEnv,
 			passwordFile,
 		)
-		if err != nil {
-			slog.Error("tofu.credential.vault_failed", "err", err)
-			return fmt.Errorf("read rotator credential: %w", err)
-		}
-
-		var patterns []redact.Pattern
-		childEnv, patterns, err = credential.prepare(ctx, workspaceDir, rotatorPassword, childEnv)
 		if err != nil {
 			return err
 		}
@@ -512,7 +515,7 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 		defer restore()
 	}
 
-	return executeTofu(ctx, env, workspaceDir, safeArgs, commandArgs, childEnv)
+	return executeTofu(ctx, env, workspaceDir, safeArgs, safeArgs, childEnv)
 }
 
 func executeTofu(
