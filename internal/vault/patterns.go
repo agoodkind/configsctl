@@ -8,20 +8,20 @@ import (
 	"goodkind.io/configsctl/internal/redact"
 )
 
-// File is the vault path relative to the repository root.
-const File = "ansible/inventory/group_vars/all/vault.yml"
+// File is the secret manifest path relative to the repository root.
+const File = "secrets.json"
 
-// Patterns decrypts the vault under root with passwordFile and returns one
-// redaction pattern for each non-empty value, labeled with its key.
-func Patterns(root, passwordFile string) ([]redact.Pattern, error) {
+// Patterns resolves manifest references and includes the authentication token.
+func Patterns(root, token string) ([]redact.Pattern, error) {
 	vaultPath := filepath.Join(root, File)
-	values, err := Values(vaultPath, passwordFile)
+	values, err := Values(vaultPath, token)
 	if err != nil {
 		slog.Error("vault patterns load failed", "vault", vaultPath, "err", err)
 		return nil, fmt.Errorf("load vault values from %s: %w", vaultPath, err)
 	}
 
-	patterns := make([]redact.Pattern, 0, len(values))
+	patterns := []redact.Pattern{{Value: []byte(token), Label: ServiceAccountEnvironment}}
+
 	for name, value := range values {
 		if value != "" {
 			patterns = append(patterns, redact.Pattern{Value: []byte(value), Label: name})

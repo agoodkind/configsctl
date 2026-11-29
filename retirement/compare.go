@@ -1,11 +1,9 @@
 package retirement
 
 import (
-	"bytes"
 	"context"
 	"maps"
 	"slices"
-	"strings"
 
 	"goodkind.io/configsctl/internal/tofufiles"
 )
@@ -27,10 +25,6 @@ func unchanged(ctx context.Context, base, head *snapshot) bool {
 	for dir := range dirs {
 		baseFiles := activeFiles(base.files[dir])
 		headFiles := activeFiles(head.files[dir])
-		if maps.Equal(baseFiles, headFiles) {
-			continue
-		}
-
 		left, understood := comparableModule(ctx, base, dir, len(baseFiles))
 		if !understood {
 			return false
@@ -42,7 +36,7 @@ func unchanged(ctx context.Context, base, head *snapshot) bool {
 		}
 
 		if !maps.Equal(left.removed, right.removed) || !maps.Equal(left.calls, right.calls) ||
-			!sameBackend(left.backend, right.backend) {
+			!sameBackend(ctx, left, right) {
 			return false
 		}
 	}
@@ -78,45 +72,24 @@ func comparableModule(ctx context.Context, s *snapshot, dir string, count int) (
 	return m, err == nil
 }
 
-func sameBackend(left, right *sourceBlock) bool {
-	if left == nil || right == nil {
-		return left == right
+func sameBackend(ctx context.Context, left, right *module) bool {
+	if left.backend == nil || right.backend == nil {
+		return left.backend == right.backend
 	}
 
-	if !slices.Equal(left.block.Labels, right.block.Labels) {
+	if !slices.Equal(left.backend.block.Labels, right.backend.block.Labels) {
 		return false
 	}
 
-	baseFiles, da := left.block.Body.JustAttributes()
-	headFiles, db := right.block.Body.JustAttributes()
-	if da.HasErrors() || db.HasErrors() || len(baseFiles) != len(headFiles) {
+	baseValues, err := left.backendValues(ctx)
+	if err != nil {
 		return false
 	}
 
-	for key, attr := range baseFiles {
-		other := headFiles[key]
-		if other == nil {
-			return false
-		}
-
-		// Parsing JSON and native syntax can give the same bytes different meanings.
-		if strings.HasSuffix(attr.Range.Filename, ".json") == strings.HasSuffix(
-			other.Range.Filename,
-			".json",
-		) &&
-			bytes.Equal(
-				attr.Expr.Range().SliceBytes(left.data),
-				other.Expr.Range().SliceBytes(right.data),
-			) {
-			continue
-		}
-
-		av, ad := attr.Expr.Value(nil)
-		bv, bd := other.Expr.Value(nil)
-		if ad.HasErrors() || bd.HasErrors() || !av.RawEquals(bv) {
-			return false
-		}
+	headValues, err := right.backendValues(ctx)
+	if err != nil {
+		return false
 	}
 
-	return true
+	return baseValues.RawEquals(headValues)
 }

@@ -296,21 +296,16 @@ func TestCITofuWritesPrivateJSON(t *testing.T) {
 	}
 }
 
-func TestCITofuRunsBeforeTheVaultIsRead(t *testing.T) {
+func TestCITofuRunsWithoutSecretManifest(t *testing.T) {
 	checkout := newCICheckout(t)
-	writeFixtureFile(
-		t,
-		filepath.Join(checkout.home, ".config", "ansible", "vault.pass"),
-		"fixture-phrase\n",
-	)
-	writeFixtureFile(
-		t,
-		filepath.Join(checkout.dir, "ansible", "inventory", "group_vars", "all", "vault.yml"),
-		"not a vault\n",
-	)
-	requireCIExit(t, checkout.run(t, "version"), 1, "configsctl version with an unreadable vault")
+	writeFixtureFile(t, filepath.Join(checkout.dir, "secrets.json"), "invalid secret manifest\n")
+	control := runConfigsctl(t, configsTree{root: checkout.dir, home: checkout.home}, "keys")
+	requireCIExit(t, control, 1, "configsctl keys with an invalid secret manifest")
+	if !strings.Contains(control.stderr, "JSON") {
+		t.Fatalf("keys did not reject malformed manifest JSON: %s", control.stderr)
+	}
 
 	config := checkout.writeConfig(t, "config.json", ciProgressConfig)
 	result := checkout.tofu(t, config, "init", "-input=false", "-lockfile=readonly", "-no-color")
-	requireCIExit(t, result, 0, "ci tofu init with an unreadable vault")
+	requireCIExit(t, result, 0, "ci tofu init with an invalid secret manifest")
 }

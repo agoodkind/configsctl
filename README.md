@@ -1,10 +1,10 @@
 # configsctl
 
-configsctl runs OpenTofu with declared infrastructure locks and reads or updates encrypted Vault secrets.
+configsctl runs OpenTofu with declared infrastructure locks and reads or updates 1Password secrets through the official Go SDK.
 
 ## Run it from a configuration root
 
-Run configsctl from the root of a configuration checkout or installed artifact. The selected workspace supplies its OpenTofu variables, and configsctl reads matching secret values from the encrypted Vault.
+Run configsctl from the root of a configuration checkout or installed artifact. Set `OP_SERVICE_ACCOUNT_TOKEN` in the process environment. The selected workspace supplies its OpenTofu variables, and configsctl resolves matching keys from the root secret manifest.
 
 ```sh
 go run goodkind.io/configsctl/cmd/configsctl@latest tofu <workspace> plan
@@ -13,6 +13,41 @@ go run goodkind.io/configsctl/cmd/configsctl@latest tofu <workspace> plan
 Run `configsctl fmt` to format native configuration recursively without reading the vault. Run `configsctl lint` to check formatting and active OpenTofu source under `tofu.workspaces_dir`, including shared modules. TFLint checks unused declarations, variable types, naming conventions, and required provider declarations. configsctl uses private source copies and applies OpenTofu source precedence before invoking TFLint. Roots with resource, data, or module blocks also require nonsecret ownership metadata. The formatter still checks retained backend-only roots, and every mutation still requires ownership metadata. Explicit file arguments retain the generic template linter. `version` prints the build commit, checkout state, and binary hash.
 
 Native `lint` also rejects `for` expressions that iterate over `sort(keys(...))`; `keys` already returns lexical order. It warns about repeated hostname, path, URL, and service identifier literals within each module. Each warning includes the category and the first source location for its duplicate group without printing the value. Undotted service identifiers participate only in explicit service fields. It skips labels, object keys, comments, and fields that require literal syntax. It also warns about file installation loops in inline provisioners and statically resolved local `script` and `scripts` files. It scans inline array members as one script and reports the source location of the loop header. These shell warnings identify candidates for review; replacing a loop requires proof that the declared files preserve its behavior. Polling loops and file readability checks do not trigger this warning. Warnings alone do not fail `lint`, and TFLint failures do not hide these custom findings.
+
+## Configure secret references
+
+Create `secrets.json` at the configuration root with nonsecret references:
+
+```json
+{
+  "version": 1,
+  "secrets": {
+    "provider_api_token": {
+      "reference": "op://<vaultID>/<itemID>/<fieldID>",
+      "scope": {
+        "host": "shared",
+        "environment": "production",
+        "concern": "provider"
+      }
+    }
+  }
+}
+```
+
+Use vault and item IDs rather than titles. Each key requires a distinct field reference and all three scope fields. Scope metadata classifies secrets; the service account controls access. Keep shared provider credentials in separate provider items. Configure the shell or service to supply `OP_SERVICE_ACCOUNT_TOKEN`; configsctl does not read a token file or request desktop authorization.
+
+Secret commands use the logical manifest keys:
+
+| Command | Behavior |
+| --- | --- |
+| `keys` | Lists keys in sorted order. |
+| `keys --fingerprint` | Prints lengths and HMAC fingerprints. Comparisons require the same service account token. |
+| `secret <key>` | Writes the resolved value into a private temporary file. |
+| `set-secrets` | Reads a YAML mapping from standard input and updates existing referenced fields. New keys require manifest entries first. |
+| `rename-secret <old> <new>` | Renames the manifest key and preserves its reference and scope. |
+| `delete-secrets <key>...` | Deletes remote fields, then removes their manifest entries. |
+
+Updates validate all requested keys before writing. A failure after an earlier item update reports the completed keys. Deletion removes completed keys from the manifest even if a later item update fails. Retry the remaining keys. If the manifest write fails, the error identifies the deleted fields that require manifest cleanup. SDK errors do not expose remote diagnostic bodies. Gate child services inherit the token through the process environment without including its value in command arguments.
 
 ## Select an OpenTofu workspace
 
@@ -99,7 +134,7 @@ Installed mode requires native configuration or local static lock endpoints. Sta
 
 Installed mode verifies complete nonsecret workspace and native configuration trees, including provider locks and local modules. The installed file set must include every source file argument and any explicit `TF_CLI_CONFIG_FILE`. File-based targeting and exclusion use verified copies of `-target-file` and `-exclude-file` inputs. Unlisted inputs and symbolic links refuse execution. Module sources must resolve to relative local paths inside the verified trees. Native module sources may use `var.workspace` from the validated workspace selection. The `-chdir`, `-from-module`, and `-config` options cannot select another source.
 
-OpenTofu executes copies of verified input trees and exact installed operational files in private directories. Vault and password reads keep their original paths. OpenTofu data remains outside the source copy in the validated `TF_DATA_DIR`, or in the original workspace's private `.terraform` directory. A local backend requires an absolute state path outside the source copy. Named OpenTofu workspaces also require an absolute local `workspace_dir`. Workspace creation and selection check the destination's persistent storage before execution. Remote backends retain their existing configuration.
+OpenTofu executes copies of verified input trees and exact installed operational files in private directories. Installed source verification includes the nonsecret manifest, and secret resolution reads its verified copy. OpenTofu data remains outside the source copy in the validated `TF_DATA_DIR`, or in the original workspace's private `.terraform` directory. A local backend requires an absolute state path outside the source copy. Named OpenTofu workspaces also require an absolute local `workspace_dir`. Workspace creation and selection check the destination's persistent storage before execution. Remote backends retain their existing configuration.
 
 Before execution, configsctl compares persistent module cache entries with a fresh private OpenTofu module resolution. configsctl refuses entries that redirect a local module to another directory. Module resolution does not rewrite the persistent backend, selected workspace, or state.
 
@@ -236,7 +271,7 @@ configsctl refuses every other option before OpenTofu starts, including these op
 - `-refresh=false`
 - `-input=true`
 
-The explicit lock path does not read the Ansible inventory and does not run any Ansible program. configsctl still reads the vault with its own code.
+The explicit lock path resolves secret references through the 1Password SDK.
 
 The explicit lock path runs these steps:
 
@@ -269,7 +304,7 @@ Environment variables:
 | `TF_VAR_<name>` | configsctl passes a vault value when the vault key matches a variable that the workspace declares. configsctl redacts the value. |
 | `<NAME>` | configsctl passes a vault value when the vault key uses `<env_key_prefix><NAME>`. configsctl redacts the value. |
 
-To supply workspace secrets from the process environment, set `CONFIGSCTL_TOFU_SECRET_ENVIRONMENT` to a comma-separated list of their variable names and set each listed value. For example, list `AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,TF_VAR_vault_tofu_state_passphrase` when the runner provides those inputs. List every value that needs redaction. Each listed value must contain at least 16 bytes. Set the same list for init, plan, and apply. Configsctl redacts these values and uses the existing source, saved plan, and lock checks without opening the vault or password file.
+To supply workspace secrets from the process environment, set `CONFIGSCTL_TOFU_SECRET_ENVIRONMENT` to a comma-separated list of their variable names and set each listed value. For example, list `AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,TF_VAR_vault_tofu_state_passphrase` when the runner provides those inputs. List every value that needs redaction. Each listed value must contain at least 16 bytes. Set the same list for init, plan, and apply. Configsctl redacts these values and uses the existing source, saved plan, and lock checks without reading the 1Password manifest or requiring a service account token.
 
 When the configuration does not set `tofu.provider_mirror`, the explicit lock path does not pass `TF_CLI_CONFIG_FILE` or any native CLI configuration variable from the process environment.
 
@@ -422,7 +457,7 @@ CONFIGSCTL_DELL_INTEGRATION_ROOT=/path/to/configs go test ./cmd/configsctl -run 
 
 ## Install pinned OpenTofu providers
 
-Install and authenticate `gh` before downloading an archive that is absent from the cache. The command does not read the vault or the vault password file.
+Install and authenticate `gh` before downloading an archive that is absent from the cache. The command does not resolve secrets.
 
 Run the command with either zero arguments or all three paths:
 
@@ -438,7 +473,7 @@ Without arguments, the command uses these paths relative to the root of a config
 | `<mirror_dir>` | `opentofu/terraform.d/plugins` |
 | `<archive_dir>` | `.make/releases` |
 
-Each pin file row contains six fields separated by whitespace:
+Each pin file row contains six required fields separated by whitespace. An optional archive asset name precedes the final digest:
 
 | Order | Field |
 |---|---|
@@ -447,7 +482,10 @@ Each pin file row contains six fields separated by whitespace:
 | 3 | Release tag |
 | 4 | Version |
 | 5 | Platform |
-| 6 | SHA-256 digest of the release archive |
+| 6, optional | Archive asset name ending in `.tar.gz` or `.zip`, without directory components |
+| Last | SHA-256 digest of the release archive |
+
+Without an explicit asset name, configsctl downloads `terraform-provider-<name>_<platform>.tar.gz`.
 
 The command ignores blank lines and lines that start with `#`. It validates every row before installing anything and fails if any row is invalid. Each provider source needs a row for the host platform. The command installs only rows for the host platform: `darwin` or `linux`, with `arm64` or `amd64`.
 
@@ -459,7 +497,7 @@ gh release download <tag> --repo <repository> --pattern <asset>
 
 The command compares the archive's SHA-256 digest with the pin before moving the archive into the cache. It also checks the digest of each cached archive on every run.
 
-The command installs providers in pin file order and reads each entire archive, including its gzip checksum, before publishing that provider's binary. If a read fails, the command fails without publishing that provider's binary, and providers installed earlier in the run remain installed. It uses only the member `terraform-provider-<name>`, requires that member to be a regular file, and writes it with mode `0755`.
+configsctl installs providers in pin file order. TAR archives must contain `terraform-provider-<name>`; ZIP archives must contain `terraform-provider-<name>_v<version>`. Either member name may start with `./`. configsctl rejects duplicate matching members, symbolic links, and binaries larger than 1 GiB. It checks the complete TAR archive's gzip checksum or the selected ZIP member's CRC before publishing the binary with mode `0755`. If a read fails, configsctl does not publish that binary. Providers installed earlier in the run remain installed.
 
 The command publishes the binary with a hard link at:
 
@@ -475,7 +513,7 @@ The command stores temporary files outside the mirror and published archive path
 
 ## Run OpenTofu in CI
 
-Run `configsctl ci tofu` from the configuration checkout root. The OpenTofu root must be inside that checkout. The command finds `tofu` in `PATH` and does not read the vault or its password file.
+Run `configsctl ci tofu` from the configuration checkout root. The OpenTofu root must be inside that checkout. The command finds `tofu` in `PATH` and uses the explicit CI secret configuration.
 
 ```sh
 configsctl ci tofu --config <file> --root <root> --workspace <workspace> -- plan -input=false -no-color -detailed-exitcode -parallelism=<n> -out=<private-plan>
@@ -520,7 +558,7 @@ The verifier initializes a private directory with the backend and encryption con
 - TFLint v0.66.0 in `PATH` for native `lint`. CI installs the pinned release and verifies its archive SHA-256 digest.
 - Git and access to `origin` for OpenTofu commands that write deployment state from Git source.
 - The existing local `pvesh` host-artifact API for OpenTofu commands that use installed source.
-- The vault password at `~/.config/ansible/vault.pass` for every command that reads the vault.
+- `OP_SERVICE_ACCOUNT_TOKEN` for commands that resolve or update 1Password secrets.
 
 ## Develop
 

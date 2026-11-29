@@ -36,6 +36,7 @@ func runTofuEnvironment(
 		},
 		environment...,
 	)
+	command.Env = append(command.Env, secretFixtureEnvironment(tree)...)
 	command.Stdin = strings.NewReader(input)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout

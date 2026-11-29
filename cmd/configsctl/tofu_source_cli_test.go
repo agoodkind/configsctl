@@ -12,21 +12,25 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"goodkind.io/configsctl/internal/testsecrets"
+	"goodkind.io/configsctl/internal/vault"
 )
 
 const sourceFixtureIgnore = ".terraform/\n.terraform.lock.hcl\n*.tfstate*\n*.tfplan\n*.plan\ntmp/\n"
 
 func sourceGit(t *testing.T, tree configsTree, arguments ...string) string {
 	t.Helper()
+	name, email := testsecrets.GitIdentity(t, "Configsctl Test", "configsctl-test@example.invalid")
 	settings := []string{
 		"-c",
-		"user.name=Configsctl Test",
+		"user.name=" + name,
 		"-c",
-		"user.email=configsctl-test@example.invalid",
+		"user.email=" + email,
 		"-c",
 		"commit.gpgsign=false",
 		"-c",
-		"core.hooksPath=/dev/null",
+		"core.hooksPath=" + t.TempDir(),
 	}
 	command := exec.CommandContext(t.Context(), "git", append(settings, arguments...)...)
 	command.Dir = tree.root
@@ -184,8 +188,7 @@ func TestTofuSourceAllowsExactMergedSavedPlan(t *testing.T) {
 func TestTofuEnvironmentSecretsApplyTheExactSavedPlan(t *testing.T) {
 	requireTofu(t)
 	tree := newConfigsTree(t)
-	password := filepath.Join(tree.home, ".config", "ansible", "vault.pass")
-	if err := os.Remove(password); err != nil {
+	if err := os.Remove(filepath.Join(tree.root, vault.File)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -196,7 +199,10 @@ func TestTofuEnvironmentSecretsApplyTheExactSavedPlan(t *testing.T) {
 
 	const inputName = "TF_VAR_vault_alpha"
 	const fixtureValue = "synthetic-onepassword-workspace-input"
-	optIn := []string{"CONFIGSCTL_TOFU_SECRET_ENVIRONMENT=" + inputName}
+	optIn := []string{
+		"CONFIGSCTL_TOFU_SECRET_ENVIRONMENT=" + inputName,
+		"OP_SERVICE_ACCOUNT_TOKEN=",
+	}
 	environment := append(slices.Clone(optIn), inputName+"="+fixtureValue)
 	path := os.Getenv("PATH")
 	init := tofuArgs("alpha", "init", "-input=false")

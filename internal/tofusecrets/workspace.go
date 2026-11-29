@@ -1,6 +1,7 @@
 package tofusecrets
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -13,26 +14,37 @@ const tofuVariablePrefix = "TF_VAR_"
 
 // ReadAssignments returns the secrets that OpenTofu can read.
 //
-// Environment mode passes the configured variables. The legacy mode exports
-// vault keys that match declared variables or start with the configured prefix.
+// Environment mode passes the configured variables. The 1Password mode exports
+// manifest keys that match declared variables or start with the configured
+// prefix.
+//
+// For a manifest key named API_TOKEN and prefix API_, the result includes
+// TOKEN=<resolved value>. A declared API_TOKEN variable instead produces
+// TF_VAR_API_TOKEN=<resolved value>.
+//
+//	Manifest key: API_TOKEN
+//	Prefix: API_
+//	Declared variables: API_TOKEN
+//	Assignment: TF_VAR_API_TOKEN=<resolved value>
 func (input *Environment) ReadAssignments(
+	ctx context.Context,
 	names []string,
 	prefix string,
 	file string,
-	passwordFile string,
+	serviceToken string,
 ) ([]string, error) {
 	if input != nil {
 		return input.assignments(), nil
 	}
 
-	values, err := vault.Values(file, passwordFile)
+	values, err := vault.ValuesContext(ctx, file, serviceToken)
 	if err != nil {
 		slog.Error("Read the vault for OpenTofu variables", "err", err)
 
 		return nil, fmt.Errorf("read vault for tofu variables: %w", err)
 	}
 
-	var assignments []string
+	assignments := []string{vault.ServiceAccountEnvironment + "=" + serviceToken}
 
 	exportedAsVariable := make(map[string]bool, len(names))
 	for _, name := range names {

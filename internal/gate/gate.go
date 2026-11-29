@@ -15,6 +15,7 @@ import (
 
 	"goodkind.io/configsctl/hostlock"
 	"goodkind.io/configsctl/internal/clock"
+	"goodkind.io/configsctl/internal/redact"
 	"goodkind.io/configsctl/internal/runid"
 )
 
@@ -34,10 +35,11 @@ type Server struct {
 	Requester  string
 	Controller string
 	// Self is the path of the configsctl binary that runs gate-finish.
-	Self              string
-	Out               io.Writer
-	VaultPasswordFile string
-	ResolveLockTarget func(context.Context, string, string, string) (hostlock.Host, error)
+	Self                string
+	Out                 io.Writer
+	ServiceAccountToken string
+	LoadSecretPatterns  func(string, string) ([]redact.Pattern, error)
+	ResolveLockTarget   func(context.Context, string, string, string) (hostlock.Host, error)
 }
 
 type outcome struct {
@@ -246,6 +248,7 @@ func (s Server) startUnit(ctx context.Context, run, worktree string, command []s
 		"--service-type=exec",
 		"--working-directory=" + worktree,
 		"--setenv=HOME=/root",
+		"--setenv=OP_SERVICE_ACCOUNT_TOKEN",
 		"--setenv=TMPDIR=" + s.Runs.tempDir(run),
 		"--setenv=" + runid.EnvVar + "=" + run,
 		"--setenv=" + ControllerEnvVar + "=" + s.Controller,
@@ -258,7 +261,15 @@ func (s Server) startUnit(ctx context.Context, run, worktree string, command []s
 	}
 
 	cmd := exec.CommandContext(ctx, "systemd-run", safe...)
+	cmd.Env = append(os.Environ(), "OP_SERVICE_ACCOUNT_TOKEN="+s.ServiceAccountToken)
 	output, err := cmd.CombinedOutput()
+	output = []byte(
+		strings.ReplaceAll(
+			string(output),
+			s.ServiceAccountToken,
+			"[REDACTED:OP_SERVICE_ACCOUNT_TOKEN]",
+		),
+	)
 	if err != nil {
 		slog.Error(
 			"gate.run.start_failed",

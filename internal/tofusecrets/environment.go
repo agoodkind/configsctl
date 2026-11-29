@@ -2,6 +2,7 @@
 package tofusecrets
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -35,7 +36,7 @@ type Environment struct {
 // ReadEnvironment selects environment secrets for the tofu command.
 //
 // It reads the named values at startup so the caller can redact all output.
-// A nil result selects the legacy vault.
+// A nil result selects the 1Password manifest.
 //
 //	CONFIGSCTL_TOFU_SECRET_ENVIRONMENT=AWS_SECRET_ACCESS_KEY
 func ReadEnvironment(command string) (*Environment, error) {
@@ -93,12 +94,16 @@ func (input *Environment) Patterns() []redact.Pattern {
 // ReadCredential reads a named infrastructure credential.
 //
 // In environment mode, include the credential's TF_VAR_ name in the secret
-// list. A nil environment uses the existing vault and password files.
+// list. A nil environment uses the 1Password manifest and service account
+// token.
 //
 //	CONFIGSCTL_TOFU_SECRET_ENVIRONMENT=TF_VAR_rotator_password
-func (input *Environment) ReadCredential(key, vaultFile, passwordFile string) (string, error) {
+func (input *Environment) ReadCredential(ctx context.Context, key, vaultFile, serviceToken string) (
+	string,
+	error,
+) {
 	if input == nil {
-		value, err := vault.Secret(key, vaultFile, passwordFile)
+		value, err := vault.SecretContext(ctx, key, vaultFile, serviceToken)
 		if err != nil {
 			slog.Error("Read the OpenTofu credential from the vault", "err", err)
 
