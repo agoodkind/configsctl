@@ -2,7 +2,6 @@ package providerreleases
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -37,6 +36,7 @@ const (
 	defaultArchiveDir     = ".make/releases"
 	pinnedArgumentCount   = 3
 	pinFieldCount         = 6
+	explicitAssetFields   = 7
 	maxBinaryBytes        = 1 << 30
 	maxTrailingBytes      = 1 << 20
 	pidBitSize            = 31
@@ -51,15 +51,21 @@ const (
 
 var (
 	pinSHA256Pattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	pinAssetName      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.(zip|tar\.gz)$`)
 	pinRepositoryName = regexp.MustCompile(
 		`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`,
 	)
-	supportedKernels        = []string{"darwin", "linux"}
-	supportedMachines       = []string{"arm64", "amd64"}
-	errInstallStopped       = errors.New("provider installation stopped")
-	errPinRowMalformed      = errors.New("pin row is invalid")
-	errArchiveMemberType    = errors.New("archive must contain one regular provider executable")
-	errArchiveMemberMissing = errors.New("archive does not contain the provider executable")
+	supportedKernels   = []string{"darwin", "linux"}
+	supportedMachines  = []string{"arm64", "amd64"}
+	errInstallStopped  = errors.New("provider installation stopped")
+	errPinRowMalformed = errors.New("pin row is invalid")
+	errPinFields       = errors.New(
+		"the row must have six fields or seven fields with an explicit archive name, ending in a lowercase SHA-256 digest",
+	)
+	errPinAsset = errors.New(
+		"archive name must be a single ZIP or tar.gz filename without paths or patterns",
+	)
+	errDuplicateProviderMembers = errors.New("archive contains duplicate provider members")
 )
 
 // pinRow is one non-comment row of the pin file.
@@ -71,6 +77,7 @@ type pinRow struct {
 	platform   string
 	sha256     string
 	asset      string
+	published  bool
 }
 
 type providersInstallOptions struct {
@@ -270,10 +277,9 @@ func readPinFile(pinFile string) ([]pinRow, error) {
 }
 
 func parsePinRow(fields []string) (pinRow, error) {
-	if len(fields) != pinFieldCount || !pinSHA256Pattern.MatchString(fields[pinFieldCount-1]) {
-		return pinRow{}, errors.New(
-			"the row must have six fields ending in a lowercase SHA-256 digest",
-		)
+	if (len(fields) != pinFieldCount && len(fields) != explicitAssetFields) ||
+		!pinSHA256Pattern.MatchString(fields[len(fields)-1]) {
+		return pinRow{}, errPinFields
 	}
 
 	row := pinRow{
@@ -282,8 +288,9 @@ func parsePinRow(fields []string) (pinRow, error) {
 		tag:        fields[2],
 		version:    fields[3],
 		platform:   fields[4],
-		sha256:     fields[5],
+		sha256:     fields[len(fields)-1],
 		asset:      "",
+		published:  false,
 	}
 	// These values become path segments.
 	segments := strings.Split(row.source, "/")
@@ -303,6 +310,18 @@ func parsePinRow(fields []string) (pinRow, error) {
 
 	if !pinRepositoryName.MatchString(row.repository) {
 		return pinRow{}, fmt.Errorf("repository %q must be owner/name", row.repository)
+	}
+
+	row.asset = "terraform-provider-" + path.Base(row.source) + "_" + row.platform + ".tar.gz"
+	if len(fields) == explicitAssetFields {
+		row.asset = fields[5]
+		if !pinAssetName.MatchString(row.asset) {
+			return pinRow{}, providerInstallError(
+				"validate the archive name",
+				row.asset,
+				errPinAsset,
+			)
+		}
 	}
 
 	return row, nil
@@ -412,18 +431,16 @@ func installProvider(
 ) error {
 	runDir := staging.binaries
 	binaryName := "terraform-provider-" + path.Base(row.source)
-	assetName := binaryName + "_" + row.platform + ".tar.gz"
 	releaseDir := filepath.Join(archiveDir, binaryName, row.tag)
-	if row.asset != "" {
-		assetName = row.asset
+	if row.published {
 		releaseDir = filepath.Join(archiveDir, "github", row.repository, row.version)
 	}
 
-	archivePath := filepath.Join(releaseDir, assetName)
+	archivePath := filepath.Join(releaseDir, row.asset)
 	targetDir := filepath.Join(mirror, filepath.FromSlash(row.source), row.version, row.platform)
 	targetPath := filepath.Join(targetDir, binaryName+"_v"+row.version)
 
-	if err := ensureArchive(ctx, row, assetName, staging.downloads, archivePath); err != nil {
+	if err := ensureArchive(ctx, row, row.asset, staging.downloads, archivePath); err != nil {
 		return err
 	}
 
@@ -487,7 +504,7 @@ func installProvider(
 }
 
 func providerProgress(row pinRow) *os.File {
-	if row.asset != "" {
+	if row.published {
 		return os.Stderr
 	}
 
@@ -504,67 +521,12 @@ func extractProviderCandidate(
 		return extractCandidate(archivePath, binaryName, row.version, runDir)
 	}
 
-	archive, err := zip.OpenReader(archivePath)
-	if err != nil {
-		return "", "", providerInstallError("read the zip archive", archivePath, err)
-	}
-	defer archive.Close()
-	memberName := binaryName + "_v" + strings.TrimPrefix(row.tag, "v")
-	var member *zip.File
-
-	for _, file := range archive.File {
-		if file.Name != memberName {
-			continue
-		}
-
-		if member != nil || !file.Mode().IsRegular() {
-			slog.Error(
-				"providers.archive_member_invalid",
-				"archive",
-				archivePath,
-				"member",
-				memberName,
-				"err",
-				errArchiveMemberType,
-			)
-
-			return "", "", fmt.Errorf(
-				"%s member %s: %w",
-				archivePath,
-				memberName,
-				errArchiveMemberType,
-			)
-		}
-
-		member = file
+	version := row.version
+	if row.published {
+		version = strings.TrimPrefix(row.tag, "v")
 	}
 
-	if member == nil {
-		slog.Error(
-			"providers.archive_member_missing",
-			"archive",
-			archivePath,
-			"member",
-			memberName,
-			"err",
-			errArchiveMemberMissing,
-		)
-
-		return "", "", fmt.Errorf(
-			"%s member %s: %w",
-			archivePath,
-			memberName,
-			errArchiveMemberMissing,
-		)
-	}
-
-	reader, err := member.Open()
-	if err != nil {
-		return "", "", providerInstallError("read the archive member", memberName, err)
-	}
-	defer reader.Close()
-
-	return writeCandidate(reader, runDir, binaryName+"_v"+row.version)
+	return extractZipCandidate(archivePath, binaryName+"_v"+version, runDir)
 }
 
 // ensureArchive downloads the release asset when the archive cache lacks it.
@@ -833,8 +795,18 @@ func extractCandidate(
 			return "", "", providerInstallError("read the archive", archivePath, nextErr)
 		}
 
-		if candidate != "" || (header.Name != binaryName && header.Name != "./"+binaryName) {
+		if header.Name != binaryName && header.Name != "./"+binaryName {
 			continue
+		}
+
+		if candidate != "" {
+			removeCandidate(candidate)
+
+			return "", "", providerInstallError(
+				"select the provider member",
+				archivePath,
+				errDuplicateProviderMembers,
+			)
 		}
 
 		if header.Typeflag != tar.TypeReg {

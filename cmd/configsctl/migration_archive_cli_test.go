@@ -105,6 +105,7 @@ func runBoundedMigrationTransfer(
 		"HOME=" + migration.tree.home,
 		"TMPDIR=" + filepath.Join(migration.tree.root, "tmp"),
 	}
+	command.Env = append(command.Env, secretFixtureEnvironment(migration.tree)...)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr

@@ -10,18 +10,38 @@ import (
 	"goodkind.io/configsctl/internal/vault"
 )
 
-var errNoSecrets = errors.New("the vault has no secret values")
+var (
+	errNoSecrets    = errors.New("the vault has no secret values")
+	errGateToken    = errors.New("set OP_SERVICE_ACCOUNT_TOKEN for the gate")
+	errSecretLoader = errors.New("configure the gate secret loader")
+)
 
 // The vault lookup uses the controller checkout because sshd starts the forced
 // command in root's home directory.
 func (s Server) secretPatterns() ([]redact.Pattern, error) {
-	patterns, err := vault.Patterns(s.Repo.Dir, s.VaultPasswordFile)
+	if s.ServiceAccountToken == "" {
+		return nil, errGateToken
+	}
+
+	if s.LoadSecretPatterns == nil {
+		return nil, errSecretLoader
+	}
+
+	patterns, err := s.LoadSecretPatterns(s.Repo.Dir, s.ServiceAccountToken)
 	if err != nil {
 		slog.Error("gate.secrets.load_failed", "root", s.Repo.Dir, "err", err)
 		return nil, fmt.Errorf("load the vault under %s: %w", s.Repo.Dir, err)
 	}
 
-	if len(patterns) == 0 {
+	count := 0
+
+	for _, pattern := range patterns {
+		if pattern.Label != vault.ServiceAccountEnvironment {
+			count++
+		}
+	}
+
+	if count == 0 {
 		return nil, fmt.Errorf("vault under %s: %w", s.Repo.Dir, errNoSecrets)
 	}
 

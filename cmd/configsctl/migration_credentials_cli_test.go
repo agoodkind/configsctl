@@ -46,7 +46,13 @@ func configureMigrationCredentialRefusal(
 			"set-secrets",
 		)
 		requireSuccess(t, result, "set-secrets")
-		commit := commitMigrationFixture(t, fixture.tree, settingsName, "workspaces", "ansible")
+		commit := commitMigrationFixture(
+			t,
+			fixture.tree,
+			settingsName,
+			"workspaces",
+			"secrets.json",
+		)
 		if fixture.original {
 			migration.manifest.RestoreCommit = commit
 		} else {
@@ -64,7 +70,11 @@ func TestMigrationCLICredentialsRefuseMissingRequiredEphemeralInputBeforeActivat
 	result := migration.run(t, "transfer")
 	if result.exitCode == 0 ||
 		!strings.Contains(result.stderr, "required migration input fixture_required is missing") {
-		t.Fatal("the protected migration did not refuse its missing required ephemeral input")
+		t.Fatalf(
+			"migration did not refuse its missing required input (exit %d):\n%s",
+			result.exitCode,
+			result.stderr,
+		)
 	}
 
 	if strings.Contains(result.stderr, "migration.native.started") ||

@@ -148,13 +148,14 @@ func (selection providerReleaseSelection) row(
 		selection.Tag,
 		fmt.Sprintf("0.%d.%d", selection.PublishedAt.Unix(), selection.ReleaseID),
 		platform,
+		selection.Asset,
 		digest,
 	})
 	if err != nil {
 		return pinRow{}, err
 	}
 
-	row.asset = selection.Asset
+	row.published = true
 
 	return row, nil
 }

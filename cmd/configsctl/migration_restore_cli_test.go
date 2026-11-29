@@ -57,7 +57,7 @@ func newSeparateCheckoutMigration(t *testing.T) (cliMigration, configsTree) {
 		".gitignore",
 		settingsName,
 		"workspaces",
-		"ansible",
+		"secrets.json",
 	)
 	applyWorkspace(t, original, "legacy")
 	identity := migrationCLIStateIdentity(t, original, "legacy", legacyInstance)
@@ -66,7 +66,7 @@ func newSeparateCheckoutMigration(t *testing.T) (cliMigration, configsTree) {
 		t,
 		original,
 		"-c",
-		"core.hooksPath=/dev/null",
+		"core.hooksPath="+t.TempDir(),
 		"clone",
 		"--no-hardlinks",
 		"--",
@@ -300,7 +300,7 @@ func TestMigrationCLIRestoresUsingRetainedCutoverAndOriginalCheckout(t *testing.
 		t,
 		original,
 		"-c",
-		"core.hooksPath=/dev/null",
+		"core.hooksPath="+t.TempDir(),
 		"clone",
 		"--no-hardlinks",
 		"--",

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	ansiblevault "github.com/sosedoff/ansible-vault-go"
+	"goodkind.io/configsctl/internal/testsecrets"
 )
 
 const shortTempRoot = "/tmp"
@@ -337,19 +337,7 @@ func registerSplitSecret(t *testing.T, tree configsTree) string {
 	}
 
 	secret := splitSecretPrefix + hex.EncodeToString(random)
-	vaultFile := filepath.Join(tree.root, "ansible", "inventory", "group_vars", "all", "vault.yml")
-	content, err := ansiblevault.DecryptFile(vaultFile, vaultUnlockText)
-	if err != nil {
-		t.Fatalf("decrypt the vault: %v", err)
-	}
-
-	if err := ansiblevault.EncryptFile(
-		vaultFile,
-		content+splitSecretKey+": "+secret+"\n",
-		vaultUnlockText,
-	); err != nil {
-		t.Fatalf("encrypt the vault: %v", err)
-	}
+	testsecrets.Register(t, tree.root, tree.home, map[string]string{splitSecretKey: secret})
 
 	return secret
 }
