@@ -10,6 +10,7 @@ import (
 	"goodkind.io/configsctl/hostlock"
 	"goodkind.io/configsctl/internal/guestrefs"
 	"goodkind.io/configsctl/internal/installedsource"
+	"goodkind.io/configsctl/internal/providerreleases"
 	"goodkind.io/configsctl/internal/sourcelint"
 	"goodkind.io/configsctl/internal/tofuargs"
 	"goodkind.io/configsctl/internal/tofulock"
@@ -110,10 +111,10 @@ func loadTofuWorkspace(
 
 	loaded.Tofu.source = installedSourceFrom(ctx)
 	loaded.Tofu.runtimeSecrets = runtimeSecrets
-	if loaded.Tofu.ProviderMirror != nil {
-		mirror, err := resolveProviderMirror(settingsFile, *loaded.Tofu.ProviderMirror)
+	if loaded.Tofu.ProviderMirror != nil && len(loaded.Tofu.ProviderReleases) == 0 {
+		mirror, err := providerreleases.ResolveMirror(settingsFile, *loaded.Tofu.ProviderMirror)
 		if err != nil {
-			return loaded, "", nil, err
+			return loaded, "", nil, fmt.Errorf("resolve the OpenTofu provider mirror: %w", err)
 		}
 
 		loaded.Tofu.ProviderMirror = &mirror

@@ -18,6 +18,7 @@ import (
 	"goodkind.io/configsctl/internal/cli"
 	"goodkind.io/configsctl/internal/entry"
 	"goodkind.io/configsctl/internal/lint"
+	"goodkind.io/configsctl/internal/providerreleases"
 	"goodkind.io/configsctl/internal/redact"
 	"goodkind.io/configsctl/internal/tofuargs"
 	"goodkind.io/configsctl/internal/tofurun"
@@ -409,6 +410,16 @@ func runSetSecrets(_ cmdEnv, _ []string) error {
 
 const tofuUsage = "usage: configsctl tofu [<workspace>] <tofu args...>"
 
+func runProviders(args []string) error {
+	if err := providerreleases.InstallPinned(args); err != nil {
+		slog.Error("providers.install_failed", "err", err)
+
+		return fmt.Errorf("install pinned providers: %w", err)
+	}
+
+	return nil
+}
+
 func runTofu(env cmdEnv, args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -500,17 +511,6 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 		return err
 	}
 
-	if usesCredential {
-		if err := requireInstalledModuleCache(
-			ctx,
-			workspaceDir,
-			environmentValue(childEnv, "TF_DATA_DIR"),
-			safeArgs,
-		); err != nil {
-			return err
-		}
-	}
-
 	request := tofuLockRequest{
 		workspaceDir:          workspaceDir,
 		env:                   childEnv,
@@ -521,11 +521,72 @@ func runTofuWithSource(ctx context.Context, env cmdEnv, args []string) error {
 		guestModule:           loaded.Tofu.lockGuestModule(workspaceDir),
 	}
 
-	if tofuMutates(safeArgs) {
-		return runIndependentMutation(ctx, env, loaded.Tofu, request, serviceToken)
+	return dispatchPreparedTofu(ctx, env, loaded.Tofu, request, serviceToken)
+}
+
+func dispatchPreparedTofu(
+	ctx context.Context,
+	env cmdEnv,
+	settings tofuSettings,
+	request tofuLockRequest,
+	serviceToken string,
+) error {
+	workspaceDir, args := request.workspaceDir, request.args
+	ctx, prepared, err := providerreleases.Prepare(
+		ctx,
+		providerreleases.Request{
+			Releases:    settings.ProviderReleases,
+			Mirror:      settings.ProviderMirror,
+			Workspace:   workspaceDir,
+			Root:        sourceExecutionPath(ctx, workspaceDir),
+			Args:        args,
+			Environment: request.env,
+			SavedPlan:   savedPlanCandidate(args),
+			Installed:   installedSourceFrom(ctx) != nil,
+			CheckModules: func(ctx context.Context, args, environment []string) error {
+				return requireInstalledModuleCache(
+					ctx,
+					workspaceDir,
+					environmentValue(environment, "TF_DATA_DIR"),
+					args,
+				)
+			},
+			Run: func(ctx context.Context, args, environment []string) error {
+				return executeTofu(ctx, env, workspaceDir, args, args, environment)
+			},
+		},
+	)
+	if err != nil {
+		slog.Error("tofu.providers_preparation_failed", "err", err)
+
+		return fmt.Errorf("prepare OpenTofu providers: %w", err)
+	}
+	defer prepared.Release()
+	if prepared.Initialized {
+		return nil
 	}
 
-	return runReadOnlyTofu(ctx, env, loaded.Tofu, request, credential, usesCredential, serviceToken)
+	request.env = prepared.Environment
+	settings.providerConfig = prepared.Configuration
+	usesCredential := len(request.requiredHosts) != 0
+	if usesCredential {
+		if err := requireInstalledModuleCache(
+			ctx,
+			workspaceDir,
+			environmentValue(request.env, "TF_DATA_DIR"),
+			args,
+		); err != nil {
+			return err
+		}
+	}
+
+	if tofuMutates(args) {
+		return runIndependentMutation(ctx, env, settings, request, serviceToken)
+	}
+
+	credential := settings.Credentials[tofuWorkspaceKey(workspaceDir)]
+
+	return runReadOnlyTofu(ctx, env, settings, request, credential, usesCredential, serviceToken)
 }
 
 func runReadOnlyTofu(
@@ -635,6 +696,15 @@ func executeTofu(
 			source,
 		); err != nil {
 			return err
+		}
+
+		if err := providerreleases.RecordPlan(
+			ctx,
+			workspacePath(workspaceDir, planPath),
+		); err != nil {
+			slog.Error("tofu.providers_plan_record_failed", "err", err)
+
+			return fmt.Errorf("record the saved OpenTofu plan providers: %w", err)
 		}
 	}
 
