@@ -240,6 +240,21 @@ func (request *providerPreparation) selectReleases(
 		return ctx, false, errProviderUpgrade
 	}
 
+	if requirements.bootstrap && request.readonlyInit() {
+		lock, err := providerLockDocument(runtime.data)
+		if err != nil {
+			return ctx, false, err
+		}
+
+		selections := providerLockSelections(lock)
+		requirements.sources = slices.DeleteFunc(
+			requirements.sources,
+			func(source string) bool {
+				return selections[source] == ""
+			},
+		)
+	}
+
 	record := providerPlanRecord{
 		Releases:   nil,
 		Lock:       nil,

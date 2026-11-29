@@ -448,6 +448,33 @@ func TestTofuProviderReleasesKeepsReadonlyInitFromWritingTheLock(t *testing.T) {
 	}
 }
 
+func TestTofuProviderReleasesReconfiguresTheBackendWithAReadonlyLock(t *testing.T) {
+	fixture := newReleaseCommandFixture(t, true)
+	release := fixture.release(t, "v0.1.0", "2026-01-01T00:00:00Z", 31, false)
+	fixture.metadata(t, "[["+release+"]]")
+	requireSuccess(t, fixture.command(t, "init", "-input=false"), "init")
+	lockPath := filepath.Join(fixture.root, ".terraform.lock.hcl")
+	before := readReleaseFixture(t, lockPath)
+	writeFixtureFile(
+		t,
+		filepath.Join(fixture.root, "backend.tf"),
+		fmt.Sprintf(localBackend, "new.tfstate"),
+	)
+	publishConfigsTree(t, fixture.tree)
+	args := []string{"init", "-input=false", "-lockfile=readonly", "-reconfigure"}
+	requireSuccess(t, fixture.command(t, args...), args...)
+	if after := readReleaseFixture(t, lockPath); after != before {
+		t.Fatalf("readonly reconfiguration changed the lock:\n%s", after)
+	}
+
+	newer := fixture.release(t, "v0.2.0", "2026-01-02T00:00:00Z", 32, false)
+	fixture.metadata(t, "[["+newer+"]]")
+	requireFailure(t, fixture.command(t, args...), "init would change the runtime provider lock")
+	if after := readReleaseFixture(t, lockPath); after != before {
+		t.Fatalf("refused readonly reconfiguration changed the lock:\n%s", after)
+	}
+}
+
 func TestTofuProviderReleasesReadsStateRequirements(t *testing.T) {
 	fixture := newReleaseCommandFixture(t, true)
 	if err := os.Remove(
