@@ -22,7 +22,7 @@ func (rules *sourceRules) readJSON(contents []byte, filename string) error {
 		Blocks: []hcl.BlockHeaderSchema{
 			{Type: "locals", LabelNames: nil},
 			{Type: variableBlock, LabelNames: []string{sourceLabelName}},
-			{Type: outputBlock, LabelNames: []string{sourceLabelName}},
+			{Type: "output", LabelNames: []string{sourceLabelName}},
 			{Type: "resource", LabelNames: []string{sourceTypeName, sourceLabelName}},
 			{Type: "data", LabelNames: []string{sourceTypeName, sourceLabelName}},
 			{Type: moduleBlock, LabelNames: []string{sourceLabelName}},
@@ -68,11 +68,11 @@ func (rules *sourceRules) jsonExpression(
 		rules.inline(expression, contents)
 	}
 
-	if provisioner && name == commandAttribute {
+	if provisioner && name == "command" {
 		rules.shellExpressions([]hcl.Expression{expression}, expression.Range(), contents)
 	}
 
-	if provisioner && (name == scriptAttribute || name == "scripts") {
+	if provisioner && (name == "script" || name == "scripts") {
 		return rules.readScripts(expression, module)
 	}
 
