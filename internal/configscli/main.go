@@ -231,6 +231,10 @@ func loadCommandSecrets(command string, finalPatterns *[]redact.Pattern) (cmdEnv
 }
 
 func runLint(_ cmdEnv, paths []string) error {
+	if len(paths) > 0 && paths[0] == lintBaseFlag {
+		return runLintHygiene(paths)
+	}
+
 	if len(paths) == 0 {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
