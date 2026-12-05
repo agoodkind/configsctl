@@ -12,13 +12,6 @@ go run goodkind.io/configsctl/cmd/configsctl@latest tofu <workspace> plan
 
 Run `configsctl fmt` to format native configuration recursively without reading the vault. Run `configsctl lint` to check formatting and active OpenTofu source under `tofu.workspaces_dir`, including shared modules. TFLint checks unused declarations, variable types, naming conventions, and required provider declarations. configsctl uses private source copies and applies OpenTofu source precedence before invoking TFLint. Roots with resource, data, or module blocks also require nonsecret ownership metadata. The formatter still checks retained backend-only roots, and every mutation still requires ownership metadata. Explicit file arguments retain the generic template linter. `version` prints the build commit, checkout state, and binary hash.
 
-Run `configsctl lint --base origin/main --release-owner example` to compare
-Terraform hygiene findings in two committed revisions. This check compares
-`origin/main` with `HEAD` and reports new findings with their source locations.
-Pass a publisher with `--release-owner` to check release selection for its
-providers, images, and GitHub release assets. Run `configsctl lint` separately
-to check working files and validate workspace configuration.
-
 Native `lint` also rejects `for` expressions that iterate over `sort(keys(...))`; `keys` already returns lexical order. It warns about repeated hostname, path, URL, and service identifier literals within each module. Each warning includes the category and the first source location for its duplicate group without printing the value. Undotted service identifiers participate only in explicit service fields. It skips labels, object keys, comments, and fields that require literal syntax. It also warns about file installation loops in inline provisioners and statically resolved local `script` and `scripts` files. It scans inline array members as one script and reports the source location of the loop header. These shell warnings identify candidates for review; replacing a loop requires proof that the declared files preserve its behavior. Polling loops and file readability checks do not trigger this warning. Warnings alone do not fail `lint`, and TFLint failures do not hide these custom findings.
 
 ## Configure secret references
