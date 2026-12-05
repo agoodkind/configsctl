@@ -16,3 +16,24 @@ jobs:
       binary: configsctl
       require_darwin_codesign: true
     secrets: inherit
+
+  promote:
+    name: Promote verified main release
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Find verified release
+        id: release
+        env:
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: gh release view "$RELEASE_TAG" --json apiUrl --jq '"url=" + .apiUrl' >> "$GITHUB_OUTPUT"
+      - name: Publish as a regular release
+        env:
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+        run: gh api --method PATCH "$RELEASE_URL" -F prerelease=false -f make_latest=legacy --silent
