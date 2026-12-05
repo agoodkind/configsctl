@@ -23,6 +23,9 @@ var (
 
 const (
 	sourceLabelName  = "name"
+	outputBlock      = "output"
+	commandAttribute = "command"
+	scriptAttribute  = "script"
 	sourceTypeName   = "type"
 	provisionerBlock = "provisioner"
 	moduleBlock      = "module"
@@ -213,7 +216,7 @@ func (rules *sourceRules) print() error {
 }
 
 func skipField(blockType, name string) bool {
-	return (blockType == variableBlock || blockType == "output") && name == "description" ||
+	return (blockType == variableBlock || blockType == outputBlock) && name == "description" ||
 		blockType == moduleBlock && name == "source" ||
 		blockType == variableBlock &&
 			name == sourceTypeName || blockType == "provider" && name == "version"
@@ -238,11 +241,11 @@ func (rules *sourceRules) body(
 			rules.inline(attribute.Expr, nil)
 		}
 
-		if provisioner && name == "command" {
+		if provisioner && name == commandAttribute {
 			rules.shellExpressions([]hcl.Expression{attribute.Expr}, attribute.Expr.Range(), nil)
 		}
 
-		if provisioner && (name == "script" || name == "scripts") {
+		if provisioner && (name == scriptAttribute || name == "scripts") {
 			result = errors.Join(result, rules.readScripts(attribute.Expr, module))
 		}
 	}
