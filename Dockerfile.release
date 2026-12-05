@@ -1,0 +1,7 @@
+FROM scratch AS archive
+ARG TARGETARCH
+ADD configsctl_linux_${TARGETARCH}.tar.gz /
+
+FROM scratch
+COPY --from=archive /configsctl /usr/local/bin/configsctl
+ENTRYPOINT ["/usr/local/bin/configsctl"]
