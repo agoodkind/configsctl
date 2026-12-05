@@ -1,4 +1,9 @@
-// Release policy checks how source references select published artifacts.
+// Configs CI supplies its GitHub owner to check first-party artifact references.
+// For example, a PR for owner example gets this result for its tool image.
+//
+//	ghcr.io/example/tool:1.2.3   Report a fixed release
+//	ghcr.io/example/tool:latest Accept a published release tag
+//	ghcr.io/other/tool:1.2.3     Leave third-party version selection alone
 
 package sourcelint
 

@@ -1,4 +1,8 @@
-// This command checks committed Terraform changes for new source findings.
+// Reviewers run configsctl lint --base <revision> from a Configs checkout.
+// New errors fail CI. Warnings identify values that may need a shared setting.
+//
+//	configsctl lint --base origin/main --release-owner example
+//	opentofu/network.tf:1,1: error: Add an opening comment that explains where this file fits (purpose_comment)
 
 package configscli
 

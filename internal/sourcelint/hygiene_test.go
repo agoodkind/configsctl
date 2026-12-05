@@ -1,4 +1,6 @@
-// These tests exercise source checks and compare findings across revisions.
+// Review fixtures pair examples CI should reject with similar examples it
+// should accept. A temporary Git repository checks that an unchanged finding
+// produces no diagnostic even when its line moves, while a new file can fail.
 
 package sourcelint
 

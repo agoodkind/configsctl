@@ -1,4 +1,11 @@
-// Hygiene rules identify new source findings without relying on source line numbers.
+// CI checks Terraform files in both revisions of a pull request.
+// A finding blocks review only when it appears in proposed source and has no
+// matching finding in base source.
+//
+//	Base   network.tf:8    vmid override
+//	Head   network.tf:20   Same finding after lines moved
+//	Head   storage.tf:1    Missing purpose comment in a new file
+//	Result                 Report storage.tf only
 
 package sourcelint
 
@@ -39,7 +46,7 @@ const (
 	hygieneKeyDepth = 24
 )
 
-// HygieneFinding identifies a source location and a correction.
+// HygieneFinding tells a reviewer which rule fired, where, and how to fix it.
 type HygieneFinding struct {
 	Location hcl.Range
 	Rule     string
@@ -89,6 +96,8 @@ func compareHygiene(
 		return nil, err
 	}
 
+	// Match each finding once. If a PR adds a second occurrence, an existing
+	// occurrence cannot cover both.
 	existing := make(map[hygieneIdentity]int)
 
 	for _, finding := range before {
@@ -308,6 +317,20 @@ func (scan *hygieneScan) checkExpression(
 	)
 }
 
+// Report a key only when both merge inputs visibly define it. For example,
+// local.base_guest defines vmid and mac below. Declare vmid in an object
+// literal so a reviewer can see which VM supplies its ID.
+//
+//	Before
+//	guest = merge(local.base_guest, { vmid = module.vm.vmid })
+//
+//	After
+//	guest = {
+//	  vmid = module.vm.vmid
+//	  mac  = local.base_guest.mac
+//	}
+//
+// Maps with distinct keys can still use merge to share settings.
 func (scan *hygieneScan) checkMerge(directory, address string, call *hclsyntax.FunctionCallExpr) {
 	seen := make(map[string]hcl.Range)
 
@@ -464,6 +487,8 @@ func objectKeyRanges(expression *hclsyntax.ObjectConsExpr) map[string]hcl.Range 
 	return keys
 }
 
+// Two matching paths may represent independent settings. Show both locations
+// and let a reviewer decide whether they should share one named value.
 func (scan *hygieneScan) reportLiterals() {
 	for _, literals := range scan.literal.literals {
 		for key, locations := range literals {

@@ -1,4 +1,11 @@
-// Format checks keep hand-written configuration in files that match its syntax.
+// Terraform can load a service configuration from its own file. Keeping
+// authored YAML in a YAML template lets readers see its structure directly.
+//
+//	manifest = templatefile("${path.module}/files/api.yaml.tftpl", {
+//	  port = var.port
+//	})
+//
+// Terraform can still encode a Kubernetes Secret from runtime inputs.
 
 package sourcelint
 
@@ -100,6 +107,8 @@ func (scan *hygieneScan) checkComments(filename string, text []byte, hclSource b
 		}
 	}
 
+	// A shell interpreter line or cloud-init marker can precede a purpose
+	// comment. Neither explains what a file configures.
 	location := hcl.Range{Filename: filename, Start: hcl.InitialPos, End: hcl.InitialPos}
 
 	for lineIndex, line := range strings.Split(string(text), "\n") {

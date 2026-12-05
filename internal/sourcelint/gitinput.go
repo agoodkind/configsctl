@@ -1,4 +1,6 @@
-// Source hygiene compares committed Terraform files without opening a backend.
+// Pull request CI reads two Git trees directly. Both trees contain committed
+// source, including Terraform modules and checked-in templates. A reviewer can
+// reproduce a finding without fetching providers or connecting to a backend.
 
 package sourcelint
 
@@ -26,13 +28,16 @@ var (
 	errGitBlob     = errors.New("invalid Git blob")
 )
 
-// Hygiene compares findings in two committed revisions.
+// Hygiene returns findings introduced between a base revision and HEAD.
 //
-// Compare a review base with HEAD without checking out either tree.
+// Pass a repository-relative directory. Supply a GitHub owner to enable its
+// artifact release checks. An empty owner leaves release checks disabled.
 //
 // Example:
 //
-//	Hygiene(ctx, "infrastructure", "origin/main", "example")
+//	findings, err := Hygiene(ctx, "opentofu", "origin/main", "example")
+//	// If both revisions omit a purpose comment in network.tf,
+//	// findings does not include that omission.
 func Hygiene(ctx context.Context, root, base, owner string) ([]HygieneFinding, error) {
 	if base == "" {
 		return nil, errHygieneBase
