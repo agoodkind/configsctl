@@ -2,7 +2,7 @@ module goodkind.io/configsctl
 
 go 1.27.1
 
-toolchain go1.27.3
+toolchain go1.27.5
 
 require (
 	github.com/1password/onepassword-sdk-go v0.4.1
