@@ -43,7 +43,10 @@ type providerMirror struct {
 //
 // Relative mirror paths use the directory of the settings file.
 //
-//	ResolveMirror("/configs/configsctl.yml", "plugins")
+// Example:
+//
+//	dir, err := ResolveMirror("/configs/configsctl.yml", "plugins")
+//	fmt.Println(dir, err) // /configs/plugins <nil>
 func ResolveMirror(settingsPath, mirror string) (string, error) {
 	if mirror == "" {
 		return "", errProviderMirrorEmpty
@@ -81,7 +84,13 @@ func ResolveMirror(settingsPath, mirror string) (string, error) {
 //
 // It reuses a cached file when the configuration bytes match.
 //
-//	CLIConfig("/configs/plugins")
+// Example:
+//
+//	path, err := CLIConfig("/configs/plugins")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(path)
 func CLIConfig(mirror string) (string, error) {
 	sources, err := providerMirrorSources(mirror)
 	if err != nil {

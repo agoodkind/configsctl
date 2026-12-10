@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // templateExpr is a Jinja expression pulled from a file with its 1-based line.
@@ -46,7 +46,7 @@ var bareFields = map[string]struct{}{
 
 func walkYAML(node *yaml.Node, exprs *[]templateExpr, registers map[string]struct{}) {
 	switch node.Kind {
-	case yaml.DocumentNode, yaml.SequenceNode:
+	case yaml.StreamNode, yaml.DocumentNode, yaml.SequenceNode:
 		for _, child := range node.Content {
 			walkYAML(child, exprs, registers)
 		}
@@ -130,7 +130,7 @@ func bareExprs(node *yaml.Node) []templateExpr {
 		}
 
 		return out
-	case yaml.DocumentNode, yaml.MappingNode, yaml.AliasNode:
+	case yaml.StreamNode, yaml.DocumentNode, yaml.MappingNode, yaml.AliasNode:
 		return nil
 	}
 

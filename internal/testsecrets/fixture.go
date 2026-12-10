@@ -59,7 +59,7 @@ type manifest struct {
 //
 // Example:
 //
-//	filename := Path(home)
+//	fmt.Println(Path("/tmp/home")) // /tmp/home/secret-items.json
 func Path(home string) string { return filepath.Join(home, "secret-items.json") }
 
 // Environment configures a subprocess to use synthetic SDK items.
@@ -80,6 +80,7 @@ func Environment(home string) []string {
 // Example:
 //
 //	Register(t, root, home, map[string]string{"password": "synthetic-value"})
+//	// Effect: writes root/secrets.json and home/secret-items.json.
 func Register(t *testing.T, root, home string, values map[string]string) {
 	t.Helper()
 	filename := filepath.Join(root, "secrets.json")
@@ -156,7 +157,11 @@ func writeJSON(t *testing.T, filename string, data []byte) {
 //
 // Example:
 //
-//	go build -overlay sdk-overlay.json
+//	overlayPath, err := Overlay(t.TempDir())
+//	if err != nil {
+//		t.Fatal(err)
+//	}
+//	fmt.Println(overlayPath)
 func Overlay(directory string) (string, error) {
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
@@ -204,6 +209,10 @@ type Backend struct{ Path string }
 // Example:
 //
 //	value, err := backend.Resolve(ctx, reference)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(value)
 func (backend Backend) Resolve(ctx context.Context, reference string) (string, error) {
 	parts := strings.Split(strings.TrimPrefix(reference, "op://"), "/")
 	if len(parts) != referenceParts {
@@ -233,6 +242,10 @@ func (backend Backend) Resolve(ctx context.Context, reference string) (string, e
 // Example:
 //
 //	response, err := backend.ResolveAll(ctx, references)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(len(response.IndividualResponses))
 func (backend Backend) ResolveAll(
 	ctx context.Context,
 	references []string,
@@ -269,6 +282,10 @@ func (backend Backend) ResolveAll(
 // Example:
 //
 //	item, err := backend.Get(ctx, vaultID, itemID)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(item.Title)
 func (backend Backend) Get(_ context.Context, vault, item string) (onepassword.Item, error) {
 	items, err := backend.read()
 	if err != nil {
@@ -292,6 +309,10 @@ func (backend Backend) Get(_ context.Context, vault, item string) (onepassword.I
 // Example:
 //
 //	updated, err := backend.Put(ctx, item)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(updated.ID)
 func (backend Backend) Put(_ context.Context, item onepassword.Item) (onepassword.Item, error) {
 	items, err := backend.read()
 	if err != nil {

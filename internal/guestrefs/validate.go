@@ -51,7 +51,9 @@ type guestDeclaration struct {
 //
 // Example:
 //
-//	err := registry.Validate()
+//	if err := registry.Validate(); err != nil {
+//		return err
+//	}
 func (workspaces Registry) Validate() error {
 	declarations := make(map[string]guestDeclaration)
 	addresses := make(map[string]string)

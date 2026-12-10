@@ -38,7 +38,14 @@ type Environment struct {
 // It reads the named values at startup so the caller can redact all output.
 // A nil result selects the 1Password manifest.
 //
-//	CONFIGSCTL_TOFU_SECRET_ENVIRONMENT=AWS_SECRET_ACCESS_KEY
+// Example:
+//
+//	// With CONFIGSCTL_TOFU_SECRET_ENVIRONMENT=AWS_SECRET_ACCESS_KEY:
+//	env, err := ReadEnvironment("tofu")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(env != nil) // true
 func ReadEnvironment(command string) (*Environment, error) {
 	if command != "tofu" {
 		return nil, nil
@@ -86,7 +93,10 @@ func ReadEnvironment(command string) (*Environment, error) {
 //
 // Use the patterns before logging output from OpenTofu.
 //
+// Example:
+//
 //	patterns := inputs.Patterns()
+//	fmt.Println(len(patterns))
 func (input *Environment) Patterns() []redact.Pattern {
 	return input.patterns
 }
@@ -97,7 +107,14 @@ func (input *Environment) Patterns() []redact.Pattern {
 // list. A nil environment uses the 1Password manifest and service account
 // token.
 //
-//	CONFIGSCTL_TOFU_SECRET_ENVIRONMENT=TF_VAR_rotator_password
+// Example:
+//
+//	// With CONFIGSCTL_TOFU_SECRET_ENVIRONMENT=TF_VAR_rotator_password:
+//	value, err := inputs.ReadCredential(ctx, "rotator", file, token)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(value != "") // true
 func (input *Environment) ReadCredential(ctx context.Context, key, vaultFile, serviceToken string) (
 	string,
 	error,

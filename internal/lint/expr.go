@@ -106,6 +106,8 @@ func children(node nodes.Node) []nodes.Node {
 		return typed.Nodes
 	case *nodes.Output:
 		return compact(typed.Expression, typed.Condition, typed.Alternative)
+	case *nodes.ConditionalExpression:
+		return compact(typed.Expression, typed.Condition, typed.Alternative)
 	case *nodes.FilteredExpression:
 		out := compact(typed.Expression)
 		for _, filter := range typed.Filters {
@@ -253,7 +255,9 @@ func detect(node nodes.Node) []Construct {
 	case *nodes.BinaryExpression:
 		return detectBinary(typed)
 	case *nodes.Output:
-		return detectTernary(typed)
+		return detectTernary(typed.Expression, typed.Condition)
+	case *nodes.ConditionalExpression:
+		return detectTernary(typed.Expression, typed.Condition)
 	default:
 		return nil
 	}
@@ -345,17 +349,17 @@ func lengthRoot(expr nodes.Expression) (string, bool) {
 	return "", false
 }
 
-func detectTernary(out *nodes.Output) []Construct {
-	if out.Condition == nil {
+func detectTernary(expression, condition nodes.Expression) []Construct {
+	if condition == nil {
 		return nil
 	}
 
-	root := rootName(out.Condition)
+	root := rootName(condition)
 	if root == "" {
 		return nil
 	}
 
-	if nameAppears(out.Expression, root) {
+	if nameAppears(expression, root) {
 		return []Construct{{Kind: "self-ternary", Root: root}}
 	}
 

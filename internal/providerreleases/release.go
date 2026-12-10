@@ -62,7 +62,14 @@ type providerReleaseSelection struct {
 //
 // Each entry uses a fully qualified provider source and a GitHub owner/name.
 //
-//	Validate(map[string]string{"tofu.example.org/team/local": "team/provider-local"})
+// Example:
+//
+//	releases := map[string]string{
+//		"tofu.example.org/team/local": "team/provider-local",
+//	}
+//	if err := Validate(releases); err != nil {
+//		return err
+//	}
 func Validate(releases map[string]string) error {
 	for _, source := range slices.Sorted(maps.Keys(releases)) {
 		parts := strings.Split(source, "/")

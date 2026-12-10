@@ -187,7 +187,11 @@ func requireLockedProviderRows(
 //
 // It stores the record beside the source record for the same plan bytes.
 //
-//	RecordPlan(ctx, "saved.tfplan")
+// Example:
+//
+//	if err := RecordPlan(ctx, "saved.tfplan"); err != nil {
+//		return err
+//	}
 func RecordPlan(ctx context.Context, plan string) error {
 	record, ok := ctx.Value(providerPlanKey{}).(providerPlanRecord)
 	if !ok {
@@ -220,7 +224,11 @@ func RecordPlan(ctx context.Context, plan string) error {
 //
 // Callers pass the private copy immediately before validating and applying it.
 //
-//	RequirePlan(ctx, "private/saved.tfplan")
+// Example:
+//
+//	if err := RequirePlan(ctx, "private/saved.tfplan"); err != nil {
+//		return err
+//	}
 func RequirePlan(ctx context.Context, plan string) error {
 	record, ok := ctx.Value(providerPlanKey{}).(providerPlanRecord)
 	if !ok || record.path == "" {

@@ -193,6 +193,10 @@ func ValuesContext(ctx context.Context, path, token string) (map[string]string, 
 // Example:
 //
 //	values, err := store.Values(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(len(values))
 func (s *Store) Values(ctx context.Context) (map[string]string, error) {
 	values := make(map[string]string, len(s.manifest.Secrets))
 	if len(s.manifest.Secrets) == 0 {

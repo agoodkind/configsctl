@@ -29,6 +29,7 @@ const (
 	// explicitDefaultParallelism is the OpenTofu default. tofurun requires the flag.
 	explicitDefaultParallelism = 10
 	providerConfigVariable     = "TF_CLI_CONFIG_FILE"
+	pathEnvVariable            = "PATH"
 	selectedWorkspaceFile      = "environment"
 	defaultTofuWorkspace       = "default"
 )
@@ -700,7 +701,7 @@ func newExplicitRunner(
 	}
 
 	environment := []string{
-		"PATH=" + os.Getenv("PATH"),
+		pathEnvVariable + "=" + os.Getenv(pathEnvVariable),
 		"HOME=" + inputs.home,
 		"TMPDIR=" + temporary,
 		"TF_IN_AUTOMATION=1",

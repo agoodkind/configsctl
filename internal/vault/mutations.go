@@ -7,16 +7,20 @@ import (
 	"strings"
 
 	onepassword "github.com/1password/onepassword-sdk-go"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // SetSecrets updates referenced fields from a YAML key-to-value mapping.
 //
 // Every key must already reference a remote field.
 //
-// Example input:
+// Example:
 //
-//	api_token: replacement
+//	_, keys, err := SetSecrets("api_token: replacement\n", File, token)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(keys) // [api_token]
 func SetSecrets(input, path, token string) ([]string, []string, error) {
 	store, err := Open(context.Background(), path, token)
 	if err != nil {
@@ -43,7 +47,11 @@ func SetSecrets(input, path, token string) ([]string, []string, error) {
 //
 // Example:
 //
-//	store.Set(ctx, values)
+//	keys, err := store.Set(ctx, values)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(keys)
 func (s *Store) Set(ctx context.Context, values map[string]string) ([]string, error) {
 	keys := sortedKeys(values)
 	items, err := s.prepareItems(ctx, keys)
@@ -72,7 +80,9 @@ func (s *Store) Set(ctx context.Context, values map[string]string) ([]string, er
 //
 // Example:
 //
-//	RenameSecret("old_key", "new_key", File, token)
+//	if err := RenameSecret("old_key", "new_key", File, token); err != nil {
+//		return err
+//	}
 func RenameSecret(oldKey, newKey, path, token string) error {
 	manifest, err := ReadManifest(path)
 	if err != nil {
@@ -100,7 +110,9 @@ func RenameSecret(oldKey, newKey, path, token string) error {
 //
 // Example:
 //
-//	DeleteSecrets([]string{"api_token"}, File, token)
+//	if err := DeleteSecrets([]string{"api_token"}, File, token); err != nil {
+//		return err
+//	}
 func DeleteSecrets(keys []string, path, token string) error {
 	store, err := Open(context.Background(), path, token)
 	if err != nil {
@@ -116,7 +128,9 @@ func DeleteSecrets(keys []string, path, token string) error {
 //
 // Example:
 //
-//	store.Delete(ctx, []string{"api_token"})
+//	if err := store.Delete(ctx, []string{"api_token"}); err != nil {
+//		return err
+//	}
 func (s *Store) Delete(ctx context.Context, keys []string) error {
 	items, err := s.prepareItems(ctx, keys)
 	if err != nil {

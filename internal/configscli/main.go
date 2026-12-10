@@ -43,7 +43,9 @@ const (
 //
 // Example:
 //
-//	Run(os.Args)
+//	if err := Run(os.Args); err != nil {
+//		os.Exit(ExitCode(err))
+//	}
 func Run(args []string) error {
 	_, err := cli.Run[*exitCodeError](args, run)
 	return redactCommandError(err, tokenPatterns())

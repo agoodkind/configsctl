@@ -42,7 +42,10 @@ func runNativeLint(ctx context.Context, tofu tofuSettings) error {
 	}
 
 	arguments := []string{"fmt", "-check", "-recursive"}
-	environment := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	environment := []string{
+		pathEnvVariable + "=" + os.Getenv(pathEnvVariable),
+		"HOME=" + os.Getenv("HOME"),
+	}
 	if err := executeTofu(
 		ctx,
 		cmdEnv{secrets: nil, snapshot: nil, runtimeSecrets: nil},
@@ -233,7 +236,7 @@ func evaluateNativeConfigurationAt(
 		DataDirectory:    data,
 		ProgressToStderr: true,
 		Environment: []string{
-			"PATH=" + os.Getenv("PATH"),
+			pathEnvVariable + "=" + os.Getenv(pathEnvVariable),
 			"HOME=" + home,
 			"TMPDIR=" + temporary,
 			"TF_IN_AUTOMATION=1",
