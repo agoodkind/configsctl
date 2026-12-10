@@ -43,7 +43,9 @@ var (
 //
 // Example:
 //
-//	manifest.Validate()
+//	if err := manifest.Validate(); err != nil {
+//		return err
+//	}
 func (m Manifest) Validate() error {
 	if m.Version != 1 {
 		return errManifestVersion
@@ -86,7 +88,11 @@ func (m Manifest) Validate() error {
 //
 // Example:
 //
-//	ReadManifest(File)
+//	manifest, err := ReadManifest(File)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(manifest.Version) // 1
 func ReadManifest(path string) (Manifest, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

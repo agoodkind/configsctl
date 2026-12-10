@@ -12,6 +12,7 @@ import (
 // Example:
 //
 //	name, email := GitIdentity(t, "Test", "test@example.invalid")
+//	fmt.Println(name, email) // Test test@example.invalid
 func GitIdentity(t *testing.T, name, email string) (string, string) {
 	t.Helper()
 	configuredName := os.Getenv("CONFIGSCTL_TEST_GIT_NAME")

@@ -31,7 +31,9 @@ var (
 //
 // Example:
 //
-//	err := sourcelint.Run(ctx, "opentofu")
+//	if err := sourcelint.Run(ctx, "opentofu"); err != nil {
+//		return err
+//	}
 func Run(ctx context.Context, root string) error {
 	slog.Info("tofu.source_lint.started", "directory", root)
 	binary, err := exec.LookPath("tflint")

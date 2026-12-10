@@ -16,6 +16,10 @@ import (
 // Pass nil for backendArgs when the backend configuration is complete:
 //
 //	names, err := ReadWorkspaces(ctx, workspace, nil)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(names) // [default]
 func ReadWorkspaces(
 	ctx context.Context,
 	workspace Workspace,
@@ -71,7 +75,11 @@ func ReadWorkspaces(
 //
 // Example:
 //
-//	state, err := ReadWorkspace(ctx, workspace, name, destination)
+//	addresses, err := ReadWorkspace(ctx, workspace, name, destination)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(addresses)
 func ReadWorkspace(
 	ctx context.Context,
 	workspace Workspace,

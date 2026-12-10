@@ -67,6 +67,12 @@ var (
 //
 // The caller passes the verified root and the complete OpenTofu environment.
 //
+// Example:
+//
+//	ctx, prepared, err := Prepare(ctx, input)
+//	if err != nil {
+//		return err
+//	}
 //	defer prepared.Release()
 func Prepare(ctx context.Context, input Request) (context.Context, Prepared, error) {
 	if len(input.Releases) == 0 {
@@ -103,7 +109,9 @@ func Prepare(ctx context.Context, input Request) (context.Context, Prepared, err
 //
 // Help and inspection commands use the provider installation already present.
 //
-//	ChangesLock([]string{"plan"})
+// Example:
+//
+//	fmt.Println(ChangesLock([]string{"plan"})) // true
 func ChangesLock(args []string) bool {
 	if tofuargs.BooleanArgument(args, "help", false) || tofuargs.BooleanArgument(args, "h", false) {
 		return false

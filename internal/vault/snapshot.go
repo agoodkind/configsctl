@@ -33,7 +33,11 @@ var errSnapshotChanged = errors.New("secret manifest or authentication changed; 
 //
 // Example:
 //
-//	LoadSnapshot(ctx, File, token)
+//	snapshot, err := LoadSnapshot(ctx, File, token)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(snapshot != nil) // true
 func LoadSnapshot(ctx context.Context, path, token string) (*Snapshot, error) {
 	store, err := Open(ctx, path, token)
 	if err != nil {
@@ -49,7 +53,11 @@ func LoadSnapshot(ctx context.Context, path, token string) (*Snapshot, error) {
 //
 // Example:
 //
-//	store.Snapshot(ctx, token)
+//	snapshot, err := store.Snapshot(ctx, token)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(len(snapshot.Patterns()))
 func (s *Store) Snapshot(ctx context.Context, token string) (*Snapshot, error) {
 	values, err := s.Values(ctx)
 	if err != nil {
@@ -73,6 +81,8 @@ func (s *Store) Snapshot(ctx context.Context, token string) (*Snapshot, error) {
 // Example:
 //
 //	ctx = WithSnapshot(ctx, snapshot)
+//	values, err := ValuesContext(ctx, File, token)
+//	fmt.Println(len(values), err)
 func WithSnapshot(ctx context.Context, snapshot *Snapshot) context.Context {
 	return context.WithValue(ctx, snapshotKey{}, snapshot)
 }
@@ -85,6 +95,8 @@ func WithSnapshot(ctx context.Context, snapshot *Snapshot) context.Context {
 // Example:
 //
 //	ctx = WithSnapshots(ctx, snapshots)
+//	values, err := ValuesContext(ctx, File, token)
+//	fmt.Println(len(values), err)
 func WithSnapshots(ctx context.Context, snapshots map[string]*Snapshot) context.Context {
 	return context.WithValue(ctx, snapshotsKey{}, maps.Clone(snapshots))
 }
@@ -96,6 +108,7 @@ func WithSnapshots(ctx context.Context, snapshots map[string]*Snapshot) context.
 // Example:
 //
 //	patterns := snapshot.Patterns()
+//	fmt.Println(len(patterns))
 func (s *Snapshot) Patterns() []redact.Pattern {
 	patterns := []redact.Pattern{{Value: []byte(s.token), Label: ServiceAccountEnvironment}}
 	for _, key := range sortedKeys(s.values) {

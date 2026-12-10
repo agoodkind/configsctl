@@ -68,9 +68,11 @@ func TestFindConstructs(t *testing.T) {
 		{"d.get('k')", runtimeSet(), []string{"get"}},
 		{"d.get('k', 0)", runtimeSet(), []string{"get-default"}},
 		{"a + '\\n' if a else ''", runtimeSet(), []string{"self-ternary"}},
+		{"(a + '\\n' if a else '') | trim", runtimeSet(), []string{"self-ternary"}},
 		{"'true' if flag else 'false'", runtimeSet(), nil},
 		{"vault_a if env == 'testbed' else vault_b", runtimeSet(), nil},
 		{"g in groups", runtimeSet(), []string{"membership"}},
+		{"(groups[g] if g in groups else [g]) | list", runtimeSet(), []string{"membership"}},
 		{"inventory_hostname in groups['adguard_servers']", runtimeSet(), nil},
 		{"lookup('env', 'X', default='y')", runtimeSet(), []string{"lookup-default"}},
 	}

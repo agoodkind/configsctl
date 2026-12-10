@@ -17,7 +17,8 @@ type Registry map[string]workspace
 //
 // Example:
 //
-//	registry := New(settings.ValidateGuestReferences)
+//	registry := New(true)
+//	fmt.Println(registry != nil) // true
 func New(enabled bool) Registry {
 	if enabled {
 		return make(Registry)
@@ -33,6 +34,10 @@ func New(enabled bool) Registry {
 // Example:
 //
 //	targets, err := registry.Read(repo, root, "suburban/host", body)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(len(targets.GuestHosts))
 func (registry Registry) Read(
 	repository string,
 	renderRoot string,

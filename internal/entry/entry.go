@@ -18,7 +18,9 @@ var errFormatUsage = errors.New("usage: configsctl fmt")
 //
 // Pass an empty args slice to format the configured directory:
 //
-//	Format(nil, loadDirectory, execute)
+//	if err := Format(nil, loadDirectory, execute); err != nil {
+//		return err
+//	}
 func Format(
 	args []string,
 	loadDirectory func() (string, error),
