@@ -50,7 +50,7 @@ func installDependencies() error {
 		url    string
 		digest string
 	}{
-		{"tofu", "https://github.com/opentofu/opentofu/releases/download/v1.12.6/tofu_1.12.6_linux_amd64.zip", "5dc43da4f750f33873dc25e94587128709e819e544b7be9016b255316153c3a8"},
+		{"tofu", "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.zip", "3bbd03884e96daa05e11c94ae3d785ba4506d945993c636868eb9b847e3298ba"},
 		{"tflint", "https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip", "22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e"},
 	} {
 		archive, err := readArchive(dependency.url, dependency.digest)

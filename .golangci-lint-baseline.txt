@@ -1,4 +1,24 @@
-# golangci-lint: generated_at=2026-11-10T10:22:11Z
+# golangci-lint: generated_at=2026-12-10T04:56:56Z
+hostlock/additional.go:41:13: hostlock.command is missing fields restricted, server (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/hostlock.go:114:33: hostlock.command is missing fields restricted, server (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/server.go:121:3: hostlock.Host is missing fields User, Address, ConnectAddress, PrivateKeyFile, KnownHostsFile (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/server.go:122:3: hostlock.command is missing field restricted (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/set.go:102:10: hostlock.Set is missing fields notifyStrictLoss, stopRenewal (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/set.go:214:13: hostlock.command is missing fields restricted, server (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/set.go:494:4: hostlock.command is missing field server (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/set.go:73:67: hostlock.Options is missing fields Transport, StrictRenewal, RequestTimeout (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/state.go:179:13: hostlock.command is missing fields restricted, server (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/state.go:181:13: hostlock.Options is missing fields Transport, StrictRenewal (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/state.go:79:11: hostlock.runState is missing field Transport (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+hostlock/transport.go:175:23: hostlock.HeldError is missing fields Run, Controller (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+internal/configscli/ci.go:94:13: tofurun.Request is missing fields DataDirectory, ProgressToStderr, ManualHome, OptionalEnvironment (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+internal/configscli/migrationcredentials.go:291:16: hostlock.Host is missing fields Name, User, Address, Dir, ConnectAddress, PrivateKeyFile, KnownHostsFile (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+internal/configscli/nativeconfiguration.go:229:13: tofurun.Request is missing fields ManualHome, Args, SecretEnvironment, OptionalEnvironment, SecretFiles, JSONPath, RequiredHosts (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+internal/configscli/tofuexplicit.go:715:9: tofurun.Request is missing field ProgressToStderr (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+internal/tofulock/targets.go:212:9: hostlock.Host is missing fields ConnectAddress, PrivateKeyFile, KnownHostsFile (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+retirement/compare.go:67:11: retirement.module is missing fields snapshot, directory, locals, backend, encryption, stateVariable, calls, removed (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+retirement/source.go:188:20: retirement.module is missing fields backend, encryption, stateVariable (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
+retirement/source.go:343:15: retirement.sourceBlock is missing field native (exhaustruct_v5)	# golangci-lint:first_added=2026-12-10T04:56:56Z last_seen=2026-12-10T04:56:56Z
 internal/configscli/ci.go:384:3: return with no blank line before (nlreturn)	# golangci-lint:first_added=2026-11-10T09:10:17Z last_seen=2026-11-10T10:22:11Z
 internal/configscli/ci.go:140:4: continue with no blank line before (nlreturn)	# golangci-lint:first_added=2026-11-10T09:10:17Z last_seen=2026-11-10T10:22:11Z
 internal/configscli/ci.go:146:20: do not define dynamic errors, use wrapped static errors instead: "fmt.Errorf(\n\t\"ci tofu does not recognize argument %q or received it more than once; %s\",\n\targument,\n\tciUsage,\n)" (err113)	# golangci-lint:first_added=2026-11-10T09:10:17Z last_seen=2026-11-10T10:22:11Z
